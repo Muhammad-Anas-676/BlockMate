@@ -1,36 +1,37 @@
 # BlockMate
-Android app (8.0+) jo phone par hi DNS level pe websites block karti hai. Made by Anas.
 
-## APK kaise banayen (sirf phone se)
-1. GitHub par nayi repository banayen (private ya public).
-2. Zip phone par extract karein aur saari files **isi folder structure** ke saath upload karein.
-   Web UI hidden `.github` folder chhor sakta hai, is liye `.github/workflows/build.yml` ko
-   "Add file > Create new file" se yahi path likh kar paste karein.
-3. Actions tab > Build APK > run complete hone dein.
-4. Artifact `BlockMate-apk` download karke zip kholen aur APK install karein.
+DNS-level website blocker rewritten from Android (Kotlin/Jetpack Compose) to React + TypeScript + Tailwind CSS. Made by Anas.
 
-Termux option (folder ke andar):
-`git init -b main && git add . && git commit -m "BlockMate 1.0" && git remote add origin <repo-url> && git push -u origin main`
+## Features
 
-## Note
-- Permanent key ke baghair har build ki signing key alag hoti hai: update se pehle uninstall karna parta hai.
+- **Home**: Protection toggle (`ON` / `OFF`), total blocked lookup counter, and category toggles (My website list, Adult content, Ads and trackers, Social media).
+- **Lists**: Blocked and Allowed domain lists with URL/domain normalization and parent-subdomain matching via 64-bit FNV-1a hashes.
+- **Log**: In-memory session log of blocked lookups (up to 200 entries) plus a live domain lookup tester using active rules and Cloudflare DNS-over-HTTPS (`application/dns-json`, including family filter sinkhole detection).
+- **Settings**:
+  - 4 theme modes (Light, Dark, AMOLED true black, Follow system) and 10 accent colors using the exact CIE L* tonal palette generator from the Android app.
+  - Salted PBKDF2-HMAC-SHA256 PIN lock (600,000 iterations, 5-failure lockout) and configurable wait delay (`None`, `30s`, `1 min`, `5 min`).
+  - Schedule window supporting midnight crossover.
+  - Auto-start preference saved in `localStorage`.
+- **About**: Dancing Script "Made by Anas" signature card with contrast-aware gradient colors, privacy notes, and limitations.
 
-## Permanent signing key (ek dafa)
-1. Repo **private** rakhein.
-2. Settings > Secrets and variables > Actions: `KEYSTORE_PASSWORD` banayen (12+ characters).
-3. GitHub manager mein "signing-key workflow" tick karke push karein, phir Actions > Create BlockMate signing key > Run.
-4. Artifact download karein, `keystore.b64.txt` ka text `KEYSTORE_BASE64` secret mein paste karein.
-5. Artifact/run delete karein, file aur password safe jagah rakhein (kho gaye to updates band).
-6. Pehli signed APK se pehle purani app ek dafa uninstall karein.
-- Build ke waqt Dancing Script font aur StevenBlack ad list download hoti hai.
-- Behtar chalne ke liye: VPN settings mein Always-on on karein, battery optimization off karein.
-- Android 9+ par Private DNS off rakhein. Browser ka "Secure DNS" bhi off rakhein.
+## Run locally
 
-## Permissions
-| Permission | Kyun |
-|---|---|
-| INTERNET | DNS lookups (HTTPS) |
-| FOREGROUND_SERVICE, _SYSTEM_EXEMPTED | VPN filter background mein chalane ke liye |
-| POST_NOTIFICATIONS | Status notification (Android 13+) |
-| RECEIVE_BOOT_COMPLETED | Auto ON at phone start |
-| BIND_VPN_SERVICE (service) | Sirf Android system service ko bind kar sake |
+```bash
+npm install
+npm run dev
+```
+
+## Build
+
+```bash
+npm run build
+```
+
+## Browser limitations
+
+Web browsers cannot create a system-wide local VPN tunnel like Android's `VpnService`. In this web app, protection rules and Cloudflare DNS-over-HTTPS lookups run inside the app (via the Log screen's domain lookup tester) rather than intercepting OS-wide DNS traffic. Android-only system settings (`ACTION_VPN_SETTINGS`, boot receiver, foreground notification) are not applicable in the browser.
+
+## Credits
+
+- Ad list: StevenBlack hosts (MIT)
+- Font: Dancing Script (OFL)

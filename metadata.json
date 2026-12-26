@@ -1,0 +1,5 @@
+{
+  "name": "BlockMate",
+  "description": "DNS-level website blocker with custom block/allow lists, category filters, PIN lock, schedules, and dynamic Material 3 tonal theming.",
+  "requestFramePermissions": []
+}
