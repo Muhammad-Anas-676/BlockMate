@@ -73,15 +73,74 @@ jobs:
         run: |
           if [ -f public/icon.png ]; then
             rm -f android/app/src/main/res/mipmap-*/ic_launcher*.webp
-            for dir in android/app/src/main/res/mipmap-mdpi \
-                       android/app/src/main/res/mipmap-hdpi \
-                       android/app/src/main/res/mipmap-xhdpi \
-                       android/app/src/main/res/mipmap-xxhdpi \
-                       android/app/src/main/res/mipmap-xxxhdpi; do
+            rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+
+            mkdir -p android/app/src/main/res/values
+            cat > android/app/src/main/res/values/ic_launcher_background.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#2563EB</color>
+          </resources>
+          EOF
+
+            mkdir -p android/app/src/main/res/drawable
+            cat > android/app/src/main/res/drawable/ic_launcher_background.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <gradient
+                  android:angle="315"
+                  android:startColor="#2563EB"
+                  android:endColor="#0369A1"
+                  android:type="linear" />
+          </shape>
+          EOF
+
+            mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+            for xml_name in ic_launcher.xml ic_launcher_round.xml; do
+              cat > "android/app/src/main/res/mipmap-anydpi-v26/$xml_name" << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+            done
+
+            for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=':' read -r density icon_px fg_px <<< "$entry"
+              dir="android/app/src/main/res/mipmap-$density"
               mkdir -p "$dir"
-              cp public/icon.png "$dir/ic_launcher.png"
-              cp public/icon.png "$dir/ic_launcher_round.png"
-              cp public/icon.png "$dir/ic_launcher_foreground.png"
+              if python3 -c "from PIL import Image" 2>/dev/null; then
+                python3 - "$icon_px" "$fg_px" "$dir" << 'PY'
+          import sys
+          from PIL import Image, ImageDraw
+          icon_px, fg_px, out_dir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+          src = Image.open("public/icon.png").convert("RGBA")
+          fg = src.resize((fg_px, fg_px), Image.Resampling.LANCZOS)
+          fg.save(f"{out_dir}/ic_launcher_foreground.png")
+          bg = Image.new("RGBA", (icon_px, icon_px), (37, 99, 235, 255))
+          draw = ImageDraw.Draw(bg)
+          for y in range(icon_px):
+              t = y / max(1, icon_px - 1)
+              r = int(37 + (3 - 37) * t)
+              g = int(99 + (105 - 99) * t)
+              b = int(235 + (161 - 235) * t)
+              draw.line([(0, y), (icon_px, y)], fill=(r, g, b, 255))
+          scaled = src.resize((icon_px, icon_px), Image.Resampling.LANCZOS)
+          legacy = Image.alpha_composite(bg, scaled)
+          legacy.save(f"{out_dir}/ic_launcher.png")
+          mask = Image.new("L", (icon_px, icon_px), 0)
+          ImageDraw.Draw(mask).ellipse((0, 0, icon_px - 1, icon_px - 1), fill=255)
+          rnd = Image.new("RGBA", (icon_px, icon_px), (0, 0, 0, 0))
+          rnd.paste(legacy, (0, 0), mask)
+          rnd.save(f"{out_dir}/ic_launcher_round.png")
+          PY
+              else
+                cp public/icon.png "$dir/ic_launcher_foreground.png"
+                cp public/icon.png "$dir/ic_launcher.png"
+                cp public/icon.png "$dir/ic_launcher_round.png"
+              fi
             done
           fi
 
