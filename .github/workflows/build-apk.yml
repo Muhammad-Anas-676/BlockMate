@@ -45,9 +45,6 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install web dependencies
         run: |
           if [ -f package-lock.json ]; then
@@ -75,6 +72,7 @@ jobs:
       - name: Apply BlockMate app icon
         run: |
           if [ -f public/icon.png ]; then
+            rm -f android/app/src/main/res/mipmap-*/ic_launcher*.webp
             for dir in android/app/src/main/res/mipmap-mdpi \
                        android/app/src/main/res/mipmap-hdpi \
                        android/app/src/main/res/mipmap-xhdpi \
@@ -86,9 +84,6 @@ jobs:
               cp public/icon.png "$dir/ic_launcher_foreground.png"
             done
           fi
-
-      - name: Grant execute permission for Gradle wrapper
-        run: chmod +x android/gradlew
 
       - name: Determine build variant
         id: variant
@@ -106,7 +101,9 @@ jobs:
       - name: Build Debug APK
         if: steps.variant.outputs.type == 'debug'
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
       - name: Copy Debug APK
         if: steps.variant.outputs.type == 'debug'
@@ -129,6 +126,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
+          chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
           cd ..
 
@@ -137,7 +135,7 @@ jobs:
 
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
-            BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+            BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* | sort -V | tail -n 1)"
             "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" aligned.apk
             "$BUILD_TOOLS_DIR/apksigner" sign \
               --ks release.keystore \
@@ -147,9 +145,7 @@ jobs:
               --out "$OUT_APK" \
               aligned.apk
             rm -f release.keystore aligned.apk
-            echo "Signed release APK created: $OUT_APK"
           else
-            echo "No signing secrets found; falling back to debug APK."
             cd android
             ./gradlew assembleDebug --no-daemon
             cd ..
