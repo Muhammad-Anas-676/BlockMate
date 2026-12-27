@@ -45,16 +45,16 @@ export interface AccentDef {
 }
 
 export const ACCENTS: AccentDef[] = [
-  { id: Accent.BLUE, label: 'Blue', seed: 0x0a6cf5 },
-  { id: Accent.PURPLE, label: 'Purple', seed: 0x7c4dff },
-  { id: Accent.TEAL, label: 'Teal', seed: 0x009688 },
-  { id: Accent.GREEN, label: 'Green', seed: 0x2e9e4f },
-  { id: Accent.GOLD, label: 'Gold', seed: 0xc79200 },
-  { id: Accent.ORANGE, label: 'Orange', seed: 0xf4691e },
-  { id: Accent.RED, label: 'Red', seed: 0xe53935 },
-  { id: Accent.PINK, label: 'Pink', seed: 0xe91e63 },
-  { id: Accent.INDIGO, label: 'Indigo', seed: 0x3f51b5 },
-  { id: Accent.CYAN, label: 'Cyan', seed: 0x00acc1 },
+  { id: Accent.BLUE, label: 'Cobalt', seed: 0x2563eb },
+  { id: Accent.INDIGO, label: 'Midnight Indigo', seed: 0x4338ca },
+  { id: Accent.PURPLE, label: 'Iris Violet', seed: 0x6d28d9 },
+  { id: Accent.CYAN, label: 'Ocean Slate', seed: 0x0369a1 },
+  { id: Accent.TEAL, label: 'Pine Teal', seed: 0x0f766e },
+  { id: Accent.GREEN, label: 'Emerald', seed: 0x15803d },
+  { id: Accent.GOLD, label: 'Bronze Gold', seed: 0xb45309 },
+  { id: Accent.ORANGE, label: 'Terracotta', seed: 0xc2410c },
+  { id: Accent.RED, label: 'Crimson', seed: 0xb91c1c },
+  { id: Accent.PINK, label: 'Rosewood', seed: 0xbe123c },
 ];
 
 export const ACCENT_MAP: Record<Accent, AccentDef> = ACCENTS.reduce(
@@ -177,7 +177,7 @@ export function rolesFor(accent: Accent, dark: boolean, amoled: boolean): Roles 
   const [h, c] = hueAndChroma(ACCENT_MAP[accent].seed);
   const p = (l: number) => tone(h, c, l);
   const s = (l: number) => tone(h, Math.min(c, 24.0), l);
-  const t = (l: number) => tone(h + 1.05, Math.min(c, 36.0), l);
+  const t = (l: number) => tone(h - 0.48, Math.min(c, 48.0), l);
   const n = (l: number) => tone(h, 4.0, l);
   const nv = (l: number) => tone(h, 9.0, l);
 

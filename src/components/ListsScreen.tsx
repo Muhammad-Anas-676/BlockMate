@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Check, Globe, Plus, Search, Trash2 } from 'lucide-react';
 import { DomainSet } from '../core/domainSet';
 import { Settings } from '../data/settings';
 
 interface ListsScreenProps {
   settings: Settings;
+  amoled: boolean;
   onUpdateSettings: (updater: (prev: Settings) => Settings) => void;
   onGuard: (action: () => void) => void;
   onMessage: (text: string) => void;
@@ -12,15 +13,22 @@ interface ListsScreenProps {
 
 export function ListsScreen({
   settings,
+  amoled,
   onUpdateSettings,
   onGuard,
   onMessage,
 }: ListsScreenProps) {
   const [allow, setAllow] = useState(false);
   const [input, setInput] = useState('');
+  const [search, setSearch] = useState('');
 
   const key = allow ? 'allowList' : 'blockList';
-  const entries = [...settings[key]].sort((a, b) => a.localeCompare(b));
+  const entries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...settings[key]]
+      .filter((d) => (!q ? true : d.toLowerCase().includes(q)))
+      .sort((a, b) => a.localeCompare(b));
+  }, [settings, key, search]);
 
   const add = () => {
     const domain = DomainSet.normalize(input);
@@ -35,7 +43,6 @@ export function ListsScreen({
       }));
       setInput('');
     };
-    // Allowing a site weakens protection, so it needs the PIN.
     if (allow) onGuard(save);
     else save();
   };
@@ -52,7 +59,7 @@ export function ListsScreen({
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="bm-anim-view flex flex-col gap-3">
       <div
         className="grid grid-cols-2 rounded-full overflow-hidden"
         style={{ border: '1px solid var(--bm-outline)' }}
@@ -61,6 +68,7 @@ export function ListsScreen({
       >
         {['Blocked', 'Allowed'].map((label, idx) => {
           const selected = allow === (idx === 1);
+          const count = idx === 1 ? settings.allowList.length : settings.blockList.length;
           return (
             <button
               key={label}
@@ -80,14 +88,14 @@ export function ListsScreen({
               }}
             >
               {selected && <Check size={16} aria-hidden="true" />}
-              {label}
+              {label} ({count})
             </button>
           );
         })}
       </div>
 
       <form
-        className="mt-3 flex items-end gap-2"
+        className="flex items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           add();
@@ -120,7 +128,7 @@ export function ListsScreen({
         <button
           type="submit"
           aria-label="Add"
-          className="h-12 w-12 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-90"
+          className="h-12 w-12 rounded-full flex items-center justify-center shrink-0 transition-transform hover:opacity-90 active:scale-95"
           style={{
             backgroundColor: 'var(--bm-primary)',
             color: 'var(--bm-on-primary)',
@@ -130,24 +138,67 @@ export function ListsScreen({
         </button>
       </form>
 
+      {settings[key].length > 0 && (
+        <div className="relative">
+          <Search
+            size={18}
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: 'var(--bm-on-surface-variant)' }}
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search domains"
+            aria-label="Search domains"
+            className="w-full h-11 rounded-full pl-10 pr-4 text-[14px] outline-none"
+            style={{
+              backgroundColor: 'var(--bm-container)',
+              color: 'var(--bm-on-surface)',
+              border: amoled ? '1px solid var(--bm-outline-variant)' : '1px solid transparent',
+            }}
+          />
+        </div>
+      )}
+
       {entries.length === 0 ? (
-        <p
-          className="py-6 text-[14px] leading-relaxed"
-          style={{ color: 'var(--bm-on-surface-variant)' }}
-        >
-          {allow
-            ? 'No allowed sites. Add one if something is blocked by mistake.'
-            : 'No blocked sites yet. Type a website above and tap +.'}
-        </p>
+        <div className="py-10 flex flex-col items-center text-center gap-3">
+          <div className="relative flex items-center justify-center w-20 h-20">
+            <span
+              aria-hidden="true"
+              className="bm-orbit-cw absolute inset-0 rounded-full"
+              style={{
+                border: '1.5px dashed var(--bm-outline-variant)',
+              }}
+            />
+            <div
+              className="bm-float w-14 h-14 rounded-2xl flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--bm-primary-container)',
+                color: 'var(--bm-on-primary-container)',
+              }}
+            >
+              <Globe size={26} strokeWidth={1.7} aria-hidden="true" />
+            </div>
+          </div>
+          <p
+            className="max-w-xs text-[14px] leading-relaxed"
+            style={{ color: 'var(--bm-on-surface-variant)' }}
+          >
+            {search.trim()
+              ? 'No domains match your search.'
+              : allow
+                ? 'No allowed sites. Add one if something is blocked by mistake.'
+                : 'No blocked sites yet. Type a website above and tap +.'}
+          </p>
+        </div>
       ) : (
-        <ul
-          className="mt-3 divide-y"
-          style={{ borderColor: 'var(--bm-outline-variant)' }}
-        >
+        <ul className="divide-y" style={{ borderColor: 'var(--bm-outline-variant)' }}>
           {entries.map((domain) => (
             <li
               key={domain}
-              className="flex items-center justify-between gap-3 py-2 min-h-[56px]"
+              className="bm-anim-view flex items-center justify-between gap-3 py-2 min-h-[56px]"
               style={{ borderBottom: '1px solid var(--bm-outline-variant)' }}
             >
               <span

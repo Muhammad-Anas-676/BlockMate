@@ -1,0 +1,66 @@
+You are a Senior Android Engineer and UI/UX Motion Architect. I want you to upgrade my Android app "BlockMate" (package: `com.blockmate.madebyanas`) in this repository into a polished, top-tier, native Android app supporting Android 8.1 (API 27) through the latest Android versions (API 35/36/37), while keeping the app 100% pure Kotlin + Jetpack Compose with zero unnecessary third-party bloat.
+
+First, inspect the entire repository—including `AndroidManifest.xml`, `.github/workflows/`, `gradle/`, `app/build.gradle.kts`, and all source/test files—so you understand the exact build setup, dependencies, and existing architecture. Preserve all existing core strengths (local DNS VPN filtering, CIE L* tonal contrast math in `Tonal.kt`, `MadeByAnasSignature` in `Signature.kt`, and passing unit tests).
+
+Implement the following upgrades cleanly and systematically:
+
+### 1. SDK Compatibility & Core Engine Fixes (Android 8.1 to Latest)
+- **SDK Targets:** Set `minSdk = 27` (Android 8.1) and keep `compileSdk` / `targetSdk` updated to the highest version supported by the repo's AGP/CI environment (ensuring GitHub Actions workflows build cleanly). Maintain 100% compatibility for 32-bit/64-bit, 16 KB page sizes, edge-to-edge display, and adaptive window sizes (from compact 8.1 phones to modern foldables/tablets).
+- **Android 14+ Foreground Service Fix (`BlockVpnService` & `AndroidManifest.xml`):** Replace `FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED` with `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` and add the required `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` in `AndroidManifest.xml`. Guard `BootReceiver` and service startup cleanly across all API levels.
+- **DNS & DoH Improvements:**
+  - Fix `DomainSet.fromLines()` to parse whitespace properly using regex/whitespace splitting (handling both spaces and tabs in hosts files).
+  - Optimize `Doh.kt` with connection reuse/pooling (or a lightweight keep-alive HTTPS client) and a small, thread-safe in-memory TTL DNS cache to cut latency and battery drain.
+  - Handle IPv6 DNS packets or prevent IPv6 DNS leaks cleanly in `BlockVpnService` / `DnsPacket`.
+- **Adaptive `PinHasher` Performance:** On older Android 8.1 CPUs, 600,000 PBKDF2 iterations cause multi-second UI waits. Make `PinHasher` store the iteration count inside the hash format (e.g., `iterations:salt:hash`) while staying backwards-compatible with existing `salt:hash` records, and calibrate default iterations based on device performance tier (e.g., ~120,000 on low-end/legacy devices, higher on modern devices).
+- **Build Cleanup:** Remove the silent debug-signing fallback from the `release` build type in `app/build.gradle.kts` (or make signing explicit and clean so release builds are properly handled in CI).
+
+### 2. Smart Device & Capability Detector ("Self-Detecting Smart Assistant")
+Create a dedicated `core/DeviceDetector.kt` (and UI diagnostics state) that inspects the user's device at runtime and adapts both UX and suggestions automatically:
+- **OS & Hardware Tier Detection:** Detect Android API level, RAM (`ActivityManager`), `isLowRamDevice()`, Battery Saver mode, and system animator duration scale (`Settings.Global.ANIMATOR_DURATION_SCALE`). Classify the device into `LITE_MOTION` (Android 8.1–10, low RAM, battery saver ON, or system animations disabled) vs `RICH_MOTION` (modern mid-range/flagship hardware).
+- **Private DNS Bypass Detector (Android 9+):** On API 28+, inspect active `LinkProperties.isPrivateDnsActive` via `ConnectivityManager`. If Private DNS is enabled (which bypasses local DNS filtering), surface a smart suggestion card on Home/Settings with a direct shortcut to Network settings. Skip this check automatically on Android 8.1 where Private DNS does not exist.
+- **Sideload & Android 13+ "Restricted Settings" Detector:** Detect OS >= Android 13 (API 33+) and installer source. If sideloaded and Accessibility permission is needed, present a clear 3-step visual guide with a direct "Open App Info" button to enable "Allow restricted settings". Hide this step on Android 8.1–12.
+- **OEM Background-Killer Detector:** Inspect `Build.MANUFACTURER` (Xiaomi/Redmi/Poco, Samsung, Oppo/Realme, Vivo, OnePlus, Stock/Pixel) and surface tailored, one-tap OEM-specific battery/autostart survival recommendations (e.g., Autostart + No Restrictions on MIUI/HyperOS, Never Sleeping Apps on Samsung, standard Battery Optimization exemption on Stock Android)—never showing irrelevant brand instructions.
+- **Smart Suggestion Banner:** Display a clean, dismissible/actionable "Device Health & Recommendations" card on the Home screen that prioritizes only the actions actually needed on the user's current phone.
+
+### 3. Installed App Blocker Feature (with PIN & Schedule Protection)
+Add a complete **Installed App Blocker** feature:
+- **Manifest & Permissions:** Declare `QUERY_ALL_PACKAGES` and configure an `AccessibilityService` (`AppBlockerService`) cleanly in `AndroidManifest.xml`.
+- **Apps Selection Screen (New Tab):**
+  - Load user-installed launchable apps asynchronously off the main thread (`PackageManager`) with an in-memory LRU icon cache so scrolling stays smooth on Android 8.1.
+  - Exclude BlockMate itself and critical system/emergency/dialer/settings packages from being blocked to prevent accidental device lockout.
+  - Provide search, filter (All / Blocked), quick toggle switches, and PIN/Delay `Guard` enforcement whenever the user tries to unblock an app or disable the App Blocker.
+- **Instant Blocking Engine (`AppBlockerService`):**
+  - Listen to `TYPE_WINDOW_STATE_CHANGED` efficiently without inspecting screen text, passwords, or personal content (`canRetrieveWindowContent = false`).
+  - Respect the active Schedule window (`inWindow`) and PIN Guard.
+  - When a blocked app enters the foreground, immediately trigger `performGlobalAction(GLOBAL_ACTION_HOME)` and launch a sleek, full-screen animated **Block Shield Activity** (`singleTask`, excluded from recents) showing which app was blocked and why—delivering an instant block experience without needing fragile overlay hacks across Android 8.1–17.
+  - Log app-block events into the in-memory `VpnState` log and increment blocked stats.
+- **Prominent In-App Disclosure & Consent:** Before launching either the `VpnService` consent or the `AccessibilityService` system settings screen, show a clear, affirmative in-app disclosure modal bottom sheet explaining exactly what the permission does, that all inspection stays strictly on-device, and requiring explicit user agreement.
+
+### 4. Top-Tier Native Motion Graphics UI/UX Overhaul
+Redesign all screens using pure Jetpack Compose animation APIs (`AnimatedContent`, `animateContentSize`, `animateFloatAsState`, `rememberInfiniteTransition`, `Canvas`, `HapticFeedback`, spring physics) while preserving the CIE L* tonal palette from `Tonal.kt` (add optional Material You dynamic color support on Android 12+ alongside the 10 built-in accents and Light/Dark/AMOLED modes):
+- **Adaptive Motion:** Automatically run crisp, GPU-light transitions in `LITE_MOTION` mode (smooth 60fps on Android 8.1 without lag or Android 12+ blur crashes) and unlock full layered glows, subtle `RenderEffect` glass surfaces (API 31+), and rich animations in `RICH_MOTION` mode.
+- **Home Screen:**
+  - **Animated Hero Protection Card:** Custom `Canvas` concentric pulsing radar rings / energy waves when Protection is ON, smooth state morphing (`OFF -> STARTING -> ON -> FAILED`), tactile spring-bounce primary action button with haptic feedback, and clean status pills for DNS Filter + App Blocker.
+  - **Animated Odometer Counter & Stats Breakdown:** Rolling digit counter (`AnimatedContent`) for total blocked events, plus a minimal animated Canvas bar/ring breakdown (My List, Social, Ads, Adult, Apps).
+  - **Smart Suggestions Card** integrated cleanly near the top when action is recommended.
+- **Smooth Navigation & Micro-Interactions:**
+  - Smooth animated transitions between bottom navigation tabs (`Home`, `Apps`, `Lists`, `Log`, `Settings`, and move `About` into Settings or top-bar info action so the bottom bar stays clean with 5 items max).
+  - Replace clunky `AlertDialog` popups (PIN pad, Time picker, Disclosures, Diagnostics) with modern rounded `ModalBottomSheet` flows and custom numeric PIN keypad UI.
+- **Lists & Log Screens:**
+  - **Lists:** Search bar, quick category chips, `LazyColumn` `animateItem()` transitions, swipe-to-delete (PIN-guarded when weakening protection), and animated empty-state vector graphic.
+  - **Log:** Search & category filter chips (`All`, `Apps`, `Social`, `Ads`, `Adult`, `My list`), real-time animated feed, and animated empty-state illustration.
+- **Signature & About:** Keep `MadeByAnasSignature` (`Signature.kt`) polished on the About screen, and remove the internal scratch comment (`/* Copied from my-signature.html... */`).
+
+### 5. Legal Documents, Open-Source Licenses & Repo Cleanup
+- **In-App Legal & Info Screens:** Upgrade `AboutScreen` with dedicated, readable in-app views for:
+  1. **Privacy Policy:** Explicitly covering local-only VPN DNS inspection, Cloudflare DoH forwarding (with link/reference), local-only `AccessibilityService` package detection (zero text/keystroke/data collection), in-memory logs, salted PIN hashing, and zero analytics/accounts.
+  2. **Terms of Use & Disclaimers:** Best-effort blocking disclaimer, limits (hardcoded DNS, browser Secure DNS, OS battery killers, Android 17 Advanced Protection restrictions), non-recoverable PIN warning, and critical/emergency apps safety notice.
+  3. **Full Open-Source Licenses:** Include complete license texts/notices—MIT License (StevenBlack hosts), SIL OFL 1.1 (Dancing Script font), and Apache 2.0 (Kotlin, Jetpack Compose, AndroidX, DataStore).
+- **Repository Files:**
+  - Add a root `LICENSE` file and `PRIVACY.md`.
+  - Move developer/phone-CI build instructions out of `README.md` into `BUILDING.md`, and rewrite `README.md` cleanly in professional English describing BlockMate's features, architecture, device-aware capabilities, privacy model, and permissions.
+
+### 6. Verification & Safety Requirements
+- Keep all existing unit tests in `CoreTest.kt` passing and add new unit tests covering: `DeviceDetector` tier/decision logic, `DomainSet` whitespace/tab parsing, adaptive `PinHasher` backwards compatibility, and `AppBlocker` schedule/lockout-safety rules.
+- Ensure `./gradlew test` and `./gradlew assembleDebug` (and release compilation) pass without warnings or errors before finalizing.
+- Organize your work cleanly and avoid breaking the Gradle build or CI workflow.

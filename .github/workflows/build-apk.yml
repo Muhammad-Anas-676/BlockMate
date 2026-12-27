@@ -1,0 +1,172 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK build type'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build BlockMate APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Type-check web app
+        run: npm run lint
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Install Capacitor tooling (CI only)
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Generate and sync Android project
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply BlockMate app icon
+        run: |
+          if [ -f public/icon.png ]; then
+            for dir in android/app/src/main/res/mipmap-mdpi \
+                       android/app/src/main/res/mipmap-hdpi \
+                       android/app/src/main/res/mipmap-xhdpi \
+                       android/app/src/main/res/mipmap-xxhdpi \
+                       android/app/src/main/res/mipmap-xxxhdpi; do
+              mkdir -p "$dir"
+              cp public/icon.png "$dir/ic_launcher.png"
+              cp public/icon.png "$dir/ic_launcher_round.png"
+              cp public/icon.png "$dir/ic_launcher_foreground.png"
+            done
+          fi
+
+      - name: Grant execute permission for Gradle wrapper
+        run: chmod +x android/gradlew
+
+      - name: Determine build variant
+        id: variant
+        run: |
+          INPUT="${{ inputs.build_type }}"
+          if [ -z "$INPUT" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              INPUT="release"
+            else
+              INPUT="debug"
+            fi
+          fi
+          echo "type=$INPUT" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debug APK
+        if: steps.variant.outputs.type == 'debug'
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Copy Debug APK
+        if: steps.variant.outputs.type == 'debug'
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk BlockMate-debug.apk
+
+      - name: Upload Debug APK artifact
+        if: steps.variant.outputs.type == 'debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlockMate-debug-apk
+          path: BlockMate-debug.apk
+          retention-days: 30
+
+      - name: Build Release APK (signed when secrets are configured)
+        if: steps.variant.outputs.type == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          ./gradlew assembleRelease --no-daemon
+          cd ..
+
+          RAW_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUT_APK="BlockMate-release.apk"
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            BUILD_TOOLS_DIR="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+            "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks release.keystore \
+              --ks-pass "env:KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
+              --out "$OUT_APK" \
+              aligned.apk
+            rm -f release.keystore aligned.apk
+            echo "Signed release APK created: $OUT_APK"
+          else
+            echo "No signing secrets found; falling back to debug APK."
+            cd android
+            ./gradlew assembleDebug --no-daemon
+            cd ..
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          fi
+
+      - name: Upload Release APK artifact
+        if: steps.variant.outputs.type == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlockMate-release-apk
+          path: BlockMate-release.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.variant.outputs.type == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: BlockMate-release.apk
+          generate_release_notes: true

@@ -1,0 +1,12 @@
+{
+  "appId": "com.blockmate.madebyanas",
+  "appName": "BlockMate",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0b1120",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

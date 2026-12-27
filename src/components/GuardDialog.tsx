@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { verifyPinHash } from '../core/pinHasher';
 import { Settings } from '../data/settings';
+import { BottomSheet } from './BottomSheet';
+import { formatDelay } from './DelayPicker';
+import { PinKeypad } from './PinKeypad';
 
 export interface GuardRequest {
   action: () => void;
@@ -24,6 +27,7 @@ export function GuardDialog({
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
   const [left, setLeft] = useState(0);
+  const [sessionLocked, setSessionLocked] = useState(false);
 
   useEffect(() => {
     if (!request) return;
@@ -31,6 +35,7 @@ export function GuardDialog({
     setPin('');
     setError('');
     setChecking(false);
+    setSessionLocked(false);
     setLeft(settings.delaySeconds);
   }, [request, settings.pinHash, settings.delaySeconds]);
 
@@ -42,12 +47,10 @@ export function GuardDialog({
     return () => window.clearInterval(id);
   }, [request, unlocked, left]);
 
-  if (!request) return null;
-
   const checkPin = async () => {
-    const wait = Math.floor((settings.pinLockedUntil - Date.now()) / 1000);
-    if (wait > 0 && wait <= 60) {
-      setError(`Too many tries. Wait ${wait}s`);
+    const wait = Math.ceil((settings.pinLockedUntil - Date.now()) / 1000);
+    if (wait > 0 && wait <= 3600) {
+      setError(`Too many tries. Wait ${formatDelay(wait)}`);
       return;
     }
     setChecking(true);
@@ -55,25 +58,46 @@ export function GuardDialog({
     setChecking(false);
     setPin('');
     if (ok) {
-      onUpdateSettings((prev) => ({ ...prev, pinFailures: 0 }));
+      onUpdateSettings((prev) => ({ ...prev, pinFailures: 0, pinLockedUntil: 0 }));
       setUnlocked(true);
     } else {
-      setError('Wrong PIN');
+      const maxAttempts = settings.pinMaxAttempts;
+      const immediateLockout = settings.pinLockoutSeconds === 0;
+      const lockoutMs = Math.max(15, settings.pinLockoutSeconds) * 1000;
+      const nextFailures = settings.pinFailures + 1;
+      const willLock = maxAttempts > 0 && nextFailures % maxAttempts === 0;
+      if (willLock && immediateLockout) {
+        setSessionLocked(true);
+        setError('Too many tries. Locked immediately — close and reopen to retry.');
+      } else {
+        setError(
+          willLock
+            ? `Wrong PIN. Locked for ${formatDelay(settings.pinLockoutSeconds)}.`
+            : maxAttempts > 0
+              ? `Wrong PIN (${maxAttempts - (nextFailures % maxAttempts)} tries left)`
+              : 'Wrong PIN'
+        );
+      }
       onUpdateSettings((prev) => {
         const failures = prev.pinFailures + 1;
         return {
           ...prev,
           pinFailures: failures,
           pinLockedUntil:
-            failures % 5 === 0 ? Date.now() + 30_000 : prev.pinLockedUntil,
+            maxAttempts > 0 && failures % maxAttempts === 0 && !immediateLockout
+              ? Date.now() + lockoutMs
+              : prev.pinLockedUntil,
         };
       });
     }
   };
 
-  const confirmEnabled = unlocked ? left === 0 : pin.length >= 4 && !checking;
+  const confirmEnabled = unlocked
+    ? left === 0
+    : !sessionLocked && pin.length >= 4 && !checking;
 
   const handleConfirm = () => {
+    if (!request) return;
     if (unlocked) {
       const action = request.action;
       onClose();
@@ -84,105 +108,70 @@ export function GuardDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="guard-dialog-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <BottomSheet
+      open={request !== null}
+      onClose={onClose}
+      title={unlocked ? 'Please confirm' : 'Enter PIN'}
     >
-      <div
-        className="w-full max-w-sm rounded-3xl p-6 shadow-xl"
-        style={{
-          backgroundColor: 'var(--bm-high)',
-          color: 'var(--bm-on-surface)',
-        }}
-      >
-        <h2 id="guard-dialog-title" className="text-[22px] font-medium leading-tight">
-          {unlocked ? 'Please confirm' : 'Enter PIN'}
-        </h2>
-
-        <div className="mt-4">
-          {!unlocked ? (
-            <div>
-              <label
-                htmlFor="guard-pin-input"
-                className="block text-[12px] font-medium mb-1.5"
-                style={{ color: error ? 'var(--bm-error)' : 'var(--bm-on-surface-variant)' }}
-              >
-                PIN
-              </label>
-              <input
-                id="guard-pin-input"
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                autoFocus
-                value={pin}
-                onChange={(e) => {
-                  const cleaned = e.target.value.replace(/\D/g, '').slice(0, 8);
-                  setPin(cleaned);
-                  setError('');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && confirmEnabled) {
-                    void checkPin();
-                  }
-                }}
-                className="w-full h-12 rounded-xl px-4 text-[16px] tracking-widest outline-none transition-colors tabular-nums"
-                style={{
-                  backgroundColor: 'transparent',
-                  color: 'var(--bm-on-surface)',
-                  border: error
-                    ? '2px solid var(--bm-error)'
-                    : '1px solid var(--bm-outline)',
-                }}
-              />
-              {error && (
-                <p className="mt-1.5 text-[12px]" style={{ color: 'var(--bm-error)' }}>
-                  {error}
-                </p>
-              )}
-            </div>
-          ) : left > 0 ? (
-            <p
-              className="text-[14px] leading-relaxed tabular-nums"
-              style={{ color: 'var(--bm-on-surface-variant)' }}
-            >
-              Wait {left}s before this change. You can still cancel.
-            </p>
-          ) : (
-            <p
-              className="text-[14px] leading-relaxed"
-              style={{ color: 'var(--bm-on-surface-variant)' }}
-            >
-              This will make protection weaker. Continue?
-            </p>
-          )}
-        </div>
-
-        <div className="mt-6 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 h-10 rounded-full text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+      {!unlocked ? (
+        <PinKeypad
+          value={pin}
+          disabled={sessionLocked || checking}
+          error={error}
+          onChange={(next) => {
+            setPin(next);
+            setError('');
+          }}
+          onSubmit={() => {
+            if (confirmEnabled) void checkPin();
+          }}
+        />
+      ) : left > 0 ? (
+        <div className="py-4 text-center">
+          <div
+            className="text-[44px] font-medium leading-none tabular-nums"
             style={{ color: 'var(--bm-primary)' }}
           >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!confirmEnabled}
-            onClick={handleConfirm}
-            className="px-4 h-10 rounded-full text-[14px] font-medium whitespace-nowrap shrink-0 transition-opacity disabled:opacity-40 hover:bg-black/5 dark:hover:bg-white/5"
-            style={{ color: 'var(--bm-primary)' }}
+            {formatDelay(left)}
+          </div>
+          <p
+            className="mt-3 text-[14px] leading-relaxed"
+            style={{ color: 'var(--bm-on-surface-variant)' }}
           >
-            {unlocked ? 'Continue' : checking ? 'Checking…' : 'Unlock'}
-          </button>
+            Wait before this change. You can still cancel.
+          </p>
         </div>
+      ) : (
+        <p
+          className="py-2 text-[14px] leading-relaxed"
+          style={{ color: 'var(--bm-on-surface-variant)' }}
+        >
+          This will make protection weaker. Continue?
+        </p>
+      )}
+
+      <div className="mt-6 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="px-5 h-11 rounded-full text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+          style={{ color: 'var(--bm-primary)' }}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={!confirmEnabled}
+          onClick={handleConfirm}
+          className="px-6 h-11 rounded-full text-[14px] font-medium whitespace-nowrap shrink-0 transition-opacity disabled:opacity-40"
+          style={{
+            backgroundColor: 'var(--bm-primary)',
+            color: 'var(--bm-on-primary)',
+          }}
+        >
+          {unlocked ? 'Continue' : checking ? 'Checking…' : 'Unlock'}
+        </button>
       </div>
-    </div>
+    </BottomSheet>
   );
 }

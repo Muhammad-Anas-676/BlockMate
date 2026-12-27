@@ -6,6 +6,7 @@ export enum Reason {
   ADS = 'ADS',
   ADULT = 'ADULT',
   BROWSER_DNS = 'BROWSER_DNS',
+  APP = 'APP',
 }
 
 export const REASON_LABELS: Record<Reason, string> = {
@@ -14,6 +15,7 @@ export const REASON_LABELS: Record<Reason, string> = {
   [Reason.ADS]: 'Ads / tracker',
   [Reason.ADULT]: 'Adult content',
   [Reason.BROWSER_DNS]: 'Browser secure DNS',
+  [Reason.APP]: 'App blocker',
 };
 
 export type Verdict =

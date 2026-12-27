@@ -1,4 +1,4 @@
-// Compact domain set ported from DomainSet.kt using 64-bit FNV-1a hashes (BigInt).
+// Compact domain set with 64-bit FNV-1a hashes and proper whitespace/tab hosts parsing.
 
 const VALID_DOMAIN =
   /^(?=.{3,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,62}$/;
@@ -66,10 +66,8 @@ export class DomainSet {
     s = s.replace(/\.+$/, '');
     if (s.startsWith('*.')) s = s.slice(2);
     if (s.startsWith('www.')) s = s.slice(4);
-    // Reject non-ASCII whitespace or control chars before checking validity
     if (!s || /\s/.test(s)) return null;
     try {
-      // Browser URL constructor punycode-encodes IDNs consistently
       const encoded = new URL(`http://${s}`).hostname;
       return VALID_DOMAIN.test(encoded) ? encoded : null;
     } catch {
@@ -77,20 +75,23 @@ export class DomainSet {
     }
   }
 
-  /** Accepts plain domain lines and hosts-file lines ("0.0.0.0 domain"). */
+  /**
+   * Accepts plain domain lines and hosts-file lines using spaces OR tabs
+   * (e.g. "0.0.0.0\tdomain.com # comment" or "127.0.0.1   domain.com").
+   */
   static fromLines(lines: Iterable<string>): DomainSet {
     const hashes: bigint[] = [];
     for (const line of lines) {
       const hashIdx = line.indexOf('#');
       const clean = (hashIdx >= 0 ? line.slice(0, hashIdx) : line).trim();
       if (!clean) continue;
-      let token = clean;
-      if (clean.startsWith('0.0.0.0') || clean.startsWith('127.0.0.1')) {
-        const spaceIdx = clean.indexOf(' ');
-        if (spaceIdx < 0) continue;
-        token = clean.slice(spaceIdx + 1).trim().split(' ')[0] ?? '';
+      const parts = clean.split(/\s+/);
+      let token = parts[0] ?? '';
+      if (token === '0.0.0.0' || token === '127.0.0.1' || token === '::' || token === '::1') {
+        if (parts.length < 2) continue;
+        token = parts[1];
       }
-      const d = token.toLowerCase();
+      const d = token.toLowerCase().replace(/\.+$/, '');
       if (!VALID_DOMAIN.test(d)) continue;
       hashes.push(fnv1a64(d));
     }

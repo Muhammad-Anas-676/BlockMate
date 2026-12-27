@@ -6,7 +6,7 @@
 }
 
 :root {
-  --bm-primary: #0a6cf5;
+  --bm-primary: #0755d3;
   --bm-on-primary: #ffffff;
   --bm-primary-container: #d8e2ff;
   --bm-on-primary-container: #001a41;
@@ -14,10 +14,10 @@
   --bm-on-secondary: #ffffff;
   --bm-secondary-container: #d7e2ff;
   --bm-on-secondary-container: #101b32;
-  --bm-tertiary: #6d538b;
+  --bm-tertiary: #00639a;
   --bm-on-tertiary: #ffffff;
-  --bm-tertiary-container: #efdbff;
-  --bm-on-tertiary-container: #270e43;
+  --bm-tertiary-container: #cfe5ff;
+  --bm-on-tertiary-container: #001e33;
   --bm-surface: #f9f9fc;
   --bm-on-surface: #1a1b1f;
   --bm-surface-variant: #e1e2ec;
@@ -35,21 +35,30 @@
   --bm-error: #ba1a1a;
   --bm-error-container: #ffdad6;
   --bm-on-error-container: #410002;
+  --bm-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --bm-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-html,
-body,
-#root {
-  height: 100%;
+html {
+  min-height: 100%;
   margin: 0;
 }
 
 body {
+  min-height: 100%;
+  margin: 0;
   font-family: var(--font-sans);
   background-color: var(--bm-surface);
   color: var(--bm-on-surface);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+  overscroll-behavior-y: auto;
+  text-rendering: optimizeLegibility;
+}
+
+#root {
+  min-height: 100%;
 }
 
 button,
@@ -57,6 +66,8 @@ button,
 [role="switch"],
 [role="radio"] {
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:disabled {
@@ -74,11 +85,597 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * 60fps Compositor-Only Motion Library
+ * Every keyframe strictly animates transform and opacity (zero filter/width/height/top/left).
+ */
+@keyframes bm-aurora-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(32px, -22px, 0) scale(1.06);
+  }
+  100% {
+    transform: translate3d(-18px, 18px, 0) scale(0.96);
+  }
+}
+
+@keyframes bm-radar-wave {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.68);
+    opacity: 0.58;
+  }
+  70% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes bm-orbit-cw {
+  from {
+    transform: rotate3d(0, 0, 1, 0deg);
+  }
+  to {
+    transform: rotate3d(0, 0, 1, 360deg);
+  }
+}
+
+@keyframes bm-orbit-ccw {
+  from {
+    transform: rotate3d(0, 0, 1, 360deg);
+  }
+  to {
+    transform: rotate3d(0, 0, 1, 0deg);
+  }
+}
+
+@keyframes bm-core-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.94);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translate3d(0, 0, 0) scale(1.12);
+    opacity: 0.52;
+  }
+}
+
+@keyframes bm-float-y {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes bm-sheet-up {
+  from {
+    transform: translate3d(0, 28px, 0) scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes bm-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bm-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(34px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bm-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-34px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bm-digit-roll {
+  from {
+    transform: translate3d(0, 10px, 0);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes bm-shield-pop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.86);
+    opacity: 0;
+  }
+  65% {
+    transform: translate3d(0, 0, 0) scale(1.03);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes bm-shimmer {
+  0% {
+    transform: translate3d(-150%, 0, 0) skewX(-18deg);
+  }
+  100% {
+    transform: translate3d(280%, 0, 0) skewX(-18deg);
+  }
+}
+
+@keyframes bm-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bm-icon-pop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.84) rotate(-6deg);
+    opacity: 0;
+  }
+  70% {
+    transform: translate3d(0, 0, 0) scale(1.04) rotate(1deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+/* 60fps Select-and-Retype Loop for Made by Anas signature (modeled after user reference) */
+@keyframes bm-sar-life {
+  0% {
+    visibility: visible;
+  }
+  48.5% {
+    visibility: hidden;
+  }
+}
+
+@keyframes bm-sar-key {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0.16em, 0);
+  }
+  1.4%,
+  45.5% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  46%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bm-sar-caret {
+  0% {
+    opacity: 1;
+  }
+  1.44%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Final character keeps the caret blinking cleanly until the selection sweeps */
+@keyframes bm-sar-wait {
+  0% {
+    opacity: 1;
+  }
+  5% {
+    opacity: 0;
+  }
+  9% {
+    opacity: 1;
+  }
+  13% {
+    opacity: 0;
+  }
+  17% {
+    opacity: 1;
+  }
+  18.5%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bm-sar-select {
+  0%,
+  38.125% {
+    transform: scaleX(0);
+    animation-timing-function: cubic-bezier(0.32, 0.08, 0.24, 1);
+  }
+  44.75%,
+  48.5% {
+    transform: scaleX(1);
+  }
+  48.51%,
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.bm-backdrop-in {
+  animation: bm-backdrop-in 180ms ease-out both;
+  will-change: opacity;
+}
+
+.bm-icon-pop {
+  animation: bm-icon-pop 380ms var(--bm-ease-spring) both;
+  transition: transform 180ms var(--bm-ease-spring);
+}
+
+.bm-icon-pop:hover {
+  transform: scale(1.06);
+}
+
+.bm-press {
+  transition: transform 160ms var(--bm-ease-spring), border-color 180ms ease;
+}
+
+.bm-press:active {
+  transform: scale(0.975);
+}
+
+.bm-sar-stage {
+  display: inline-grid;
+  justify-items: center;
+  align-items: baseline;
+  white-space: nowrap;
+  font-family: var(--font-signature);
+  font-weight: 700;
+  font-size: 36px;
+  line-height: 1.25;
+}
+
+.bm-sar-phrase {
+  position: relative;
+  isolation: isolate;
+  grid-area: 1 / 1;
+  padding: 0.04em 0.12em;
+  animation: bm-sar-life 8s step-end infinite;
+}
+
+.bm-sar-phrase-next {
+  --slot: 4s;
+  visibility: hidden;
+  animation-delay: -4s;
+}
+
+/* Selection highlight sweeps smoothly from right to left */
+.bm-sar-phrase::before {
+  content: "";
+  position: absolute;
+  inset: 0.08em -0.02em 0.06em -0.02em;
+  z-index: -1;
+  border-radius: 0.18em;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--sar-c1) 24%, transparent),
+    color-mix(in srgb, var(--sar-c2) 26%, transparent)
+  );
+  transform: scaleX(0);
+  transform-origin: right;
+  animation: bm-sar-select 8s var(--slot, 0s) infinite;
+  will-change: transform;
+}
+
+.bm-sar-ch {
+  position: relative;
+  display: inline-block;
+  color: var(--sar-soft);
+  animation: bm-sar-key 8s cubic-bezier(0.22, 1, 0.36, 1)
+    calc(var(--slot, 0s) + 0.25s + var(--i) * 115ms - 8s) infinite;
+  will-change: transform, opacity;
+}
+
+.bm-sar-ch-accent {
+  font-size: 1.14em;
+  color: var(--sar-c1);
+}
+
+.bm-sar-ch::after {
+  content: "";
+  position: absolute;
+  top: 0.18em;
+  bottom: 0.14em;
+  right: -0.07em;
+  width: 2.5px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, var(--sar-c1), var(--sar-c2));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--sar-c2) 65%, transparent);
+  opacity: 0;
+  animation: bm-sar-caret 8s step-end
+    calc(var(--slot, 0s) + 0.25s + var(--i) * 115ms - 8s) infinite;
+  will-change: opacity;
+}
+
+.bm-sar-ch:last-child {
+  padding-right: 0.06em;
+}
+
+.bm-sar-ch:last-child::after {
+  animation-name: bm-sar-wait;
+}
+
+/* Pre-baked GPU radial glow orbs (no expensive runtime Gaussian blur filter) */
+.bm-aurora-blob {
+  animation: bm-aurora-drift 20s ease-in-out infinite alternate;
+  will-change: transform;
+  contain: strict;
+}
+
+.bm-aurora-blob-slow {
+  animation: bm-aurora-drift 28s ease-in-out infinite alternate-reverse;
+  will-change: transform;
+  contain: strict;
+}
+
+.bm-anim-sheet {
+  animation: bm-sheet-up 250ms var(--bm-ease-out) both;
+  will-change: transform, opacity;
+}
+
+.bm-anim-view {
+  animation: bm-fade-up 240ms var(--bm-ease-out) both;
+}
+
+.bm-slide-from-right {
+  animation: bm-slide-in-right 250ms var(--bm-ease-spring) backwards;
+}
+
+.bm-slide-from-left {
+  animation: bm-slide-in-left 250ms var(--bm-ease-spring) backwards;
+}
+
+.bm-swipe-zone {
+  touch-action: pan-y;
+}
+
+.bm-stagger-1 {
+  animation: bm-fade-up 280ms var(--bm-ease-spring) 20ms both;
+}
+
+.bm-stagger-2 {
+  animation: bm-fade-up 300ms var(--bm-ease-spring) 65ms both;
+}
+
+.bm-stagger-3 {
+  animation: bm-fade-up 320ms var(--bm-ease-spring) 110ms both;
+}
+
+.bm-stagger-4 {
+  animation: bm-fade-up 340ms var(--bm-ease-spring) 155ms both;
+}
+
+.bm-anim-digit {
+  animation: bm-digit-roll 220ms var(--bm-ease-spring) both;
+}
+
+.bm-anim-shield {
+  animation: bm-shield-pop 320ms var(--bm-ease-spring) both;
+}
+
+.bm-float {
+  animation: bm-float-y 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.bm-radar-ring {
+  transform-origin: center;
+  animation: bm-radar-wave 2.6s var(--bm-ease-out) infinite;
+  will-change: transform, opacity;
+}
+
+.bm-radar-ring-delay {
+  transform-origin: center;
+  animation: bm-radar-wave 2.6s var(--bm-ease-out) 1.1s infinite;
+  will-change: transform, opacity;
+}
+
+.bm-orbit-cw {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: bm-orbit-cw 18s linear infinite;
+  will-change: transform;
+}
+
+.bm-orbit-cw-fast {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: bm-orbit-cw 1.1s linear infinite;
+  will-change: transform;
+}
+
+.bm-orbit-ccw {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: bm-orbit-ccw 24s linear infinite;
+  will-change: transform;
+}
+
+.bm-core-breathe {
+  transform-origin: center;
+  animation: bm-core-breathe 3.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.bm-gpu-isolate {
+  contain: layout paint style;
+}
+
+/* Shimmer highlight sweep on primary CTA */
+.bm-btn-primary {
+  position: relative;
+  overflow: hidden;
+  transition: transform 160ms var(--bm-ease-spring), opacity 140ms ease;
+}
+
+.bm-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.26),
+    transparent
+  );
+  transform: translate3d(-150%, 0, 0) skewX(-18deg);
+  pointer-events: none;
+}
+
+.bm-btn-primary:hover::after {
+  animation: bm-shimmer 720ms var(--bm-ease-out);
+}
+
+.bm-btn-primary:active {
+  transform: scale(0.97);
+}
+
+/* Ultra-fast surface card (no scrolling backdrop-blur overdraw) */
+.bm-surface-card {
+  contain: layout style;
+  transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.bm-surface-card:hover {
+  border-color: color-mix(in srgb, var(--bm-primary) 28%, var(--bm-outline-variant));
+}
+
+/* Sliding GPU switch thumb */
+.bm-switch-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  transition: transform 190ms var(--bm-ease-spring), background-color 160ms ease;
+  will-change: transform;
+}
+
+/* GPU-only bar fill */
+.bm-bar-fill {
+  transform-origin: left center;
+  transition: transform 320ms var(--bm-ease-spring), opacity 180ms ease;
+  will-change: transform;
+}
+
+/* LITE_MOTION adaptive downgrade */
+.bm-lite .bm-aurora-blob,
+.bm-lite .bm-aurora-blob-slow,
+.bm-lite .bm-radar-ring,
+.bm-lite .bm-radar-ring-delay,
+.bm-lite .bm-orbit-cw,
+.bm-lite .bm-orbit-ccw,
+.bm-lite .bm-core-breathe,
+.bm-lite .bm-float,
+.bm-lite .bm-btn-primary:hover::after {
+  animation: none !important;
+  will-change: auto !important;
+}
+
+.bm-lite .bm-anim-sheet,
+.bm-lite .bm-anim-view,
+.bm-lite .bm-slide-from-right,
+.bm-lite .bm-slide-from-left,
+.bm-lite .bm-stagger-1,
+.bm-lite .bm-stagger-2,
+.bm-lite .bm-stagger-3,
+.bm-lite .bm-stagger-4,
+.bm-lite .bm-anim-digit,
+.bm-lite .bm-anim-shield,
+.bm-lite .bm-backdrop-in,
+.bm-lite .bm-icon-pop {
+  animation-duration: 90ms !important;
+  animation-delay: 0ms !important;
+}
+
+.bm-lite .bm-sar-phrase {
+  animation: none !important;
+  visibility: visible !important;
+}
+
+.bm-lite .bm-sar-phrase-next {
+  visibility: hidden !important;
+}
+
+.bm-lite .bm-sar-phrase::before,
+.bm-lite .bm-sar-ch::after {
+  animation: none !important;
+  opacity: 0 !important;
+  transform: scaleX(0) !important;
+}
+
+.bm-lite .bm-sar-ch {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .bm-sar-phrase {
+    visibility: visible !important;
+  }
+
+  .bm-sar-phrase-next {
+    visibility: hidden !important;
+  }
+
+  .bm-sar-phrase::before,
+  .bm-sar-ch::after {
+    opacity: 0 !important;
+    transform: scaleX(0) !important;
+  }
+
+  .bm-sar-ch {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
