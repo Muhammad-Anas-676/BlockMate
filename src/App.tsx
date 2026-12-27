@@ -20,6 +20,7 @@ import { ListsScreen } from './components/ListsScreen';
 import { LogScreen } from './components/LogScreen';
 import { SecurityScreen } from './components/SecurityScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { SplashScreen } from './components/SplashScreen';
 import { AppEntry } from './core/appCatalog';
 import {
   DeviceRecommendation,
@@ -85,6 +86,8 @@ export function App() {
   const [focusedRec, setFocusedRec] = useState<DeviceRecommendation | null>(null);
   const [shieldApp, setShieldApp] = useState<AppEntry | null>(null);
   const [snackbar, setSnackbar] = useState<string | null>(null);
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
   const nextLogId = useRef(0);
   const snackTimer = useRef<number | null>(null);
@@ -753,6 +756,10 @@ export function App() {
         reasonText="Blocked by your App Blocker rules."
         onDismiss={() => setShieldApp(null)}
       />
+
+      {showSplash && (
+        <SplashScreen liteMotion={isLiteMotion} onDone={handleSplashDone} />
+      )}
     </div>
   );
 }

@@ -144,6 +144,459 @@ jobs:
             done
           fi
 
+      - name: Apply BlockMate splash screen
+        run: |
+          rm -f android/app/src/main/res/drawable*/splash.png
+          rm -f android/app/src/main/res/drawable/splash.xml
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/splash_background.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <gradient
+                  android:angle="315"
+                  android:startColor="#1D4ED8"
+                  android:centerColor="#2563EB"
+                  android:endColor="#0369A1"
+                  android:type="linear" />
+          </shape>
+          EOF
+
+          mkdir -p android/app/src/main/res/values
+          cat > android/app/src/main/res/values/styles.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+                  <item name="colorPrimary">#2563EB</item>
+                  <item name="colorPrimaryDark">#1D4ED8</item>
+                  <item name="colorAccent">#0369A1</item>
+              </style>
+
+              <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="windowActionBar">false</item>
+                  <item name="windowNoTitle">true</item>
+                  <item name="android:background">@null</item>
+              </style>
+
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:background">@drawable/splash</item>
+                  <item name="android:windowBackground">@drawable/splash</item>
+                  <item name="windowSplashScreenBackground">#2563EB</item>
+                  <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+                  <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+              </style>
+          </resources>
+          EOF
+
+          mkdir -p android/app/src/main/res/values-v31
+          cat > android/app/src/main/res/values-v31/styles.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="android:windowSplashScreenBackground">#2563EB</item>
+                  <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+                  <item name="android:windowSplashScreenIconBackgroundColor">#2563EB</item>
+                  <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+              </style>
+          </resources>
+          EOF
+
+          if [ -f public/icon.png ] && python3 -c "from PIL import Image" 2>/dev/null; then
+            python3 - << 'PY'
+          import os
+          from PIL import Image, ImageDraw
+
+          src = Image.open("public/icon.png").convert("RGBA")
+
+          targets = [
+              ("android/app/src/main/res/drawable", 1080, 1920),
+              ("android/app/src/main/res/drawable-port-mdpi", 320, 480),
+              ("android/app/src/main/res/drawable-port-hdpi", 480, 800),
+              ("android/app/src/main/res/drawable-port-xhdpi", 720, 1280),
+              ("android/app/src/main/res/drawable-port-xxhdpi", 960, 1600),
+              ("android/app/src/main/res/drawable-port-xxxhdpi", 1280, 1920),
+              ("android/app/src/main/res/drawable-land-mdpi", 480, 320),
+              ("android/app/src/main/res/drawable-land-hdpi", 800, 480),
+              ("android/app/src/main/res/drawable-land-xhdpi", 1280, 720),
+              ("android/app/src/main/res/drawable-land-xxhdpi", 1600, 960),
+              ("android/app/src/main/res/drawable-land-xxxhdpi", 1920, 1280),
+          ]
+
+          for folder, w, h in targets:
+              os.makedirs(folder, exist_ok=True)
+              img = Image.new("RGBA", (w, h), (37, 99, 235, 255))
+              draw = ImageDraw.Draw(img)
+              for y in range(h):
+                  t = y / max(1, h - 1)
+                  r = int(29 + (3 - 29) * t)
+                  g = int(78 + (105 - 78) * t)
+                  b = int(216 + (161 - 216) * t)
+                  draw.line([(0, y), (w, y)], fill=(r, g, b, 255))
+              icon_size = int(min(w, h) * 0.30)
+              badge = Image.new("RGBA", (icon_size, icon_size), (0, 0, 0, 0))
+              radius = int(icon_size * 0.24)
+              ImageDraw.Draw(badge).rounded_rectangle(
+                  (0, 0, icon_size - 1, icon_size - 1),
+                  radius=radius,
+                  fill=(255, 255, 255, 38),
+                  outline=(255, 255, 255, 70),
+                  width=max(2, icon_size // 60),
+              )
+              icon_pad = int(icon_size * 0.14)
+              shield_px = icon_size - icon_pad * 2
+              shield = src.resize((shield_px, shield_px), Image.Resampling.LANCZOS)
+              badge.alpha_composite(shield, (icon_pad, icon_pad))
+              img.alpha_composite(badge, ((w - icon_size) // 2, (h - icon_size) // 2))
+              img.convert("RGB").save(os.path.join(folder, "splash.png"), "PNG", optimize=True)
+          PY
+          fi
+          if [ ! -f android/app/src/main/res/drawable/splash.png ]; then
+            cat > android/app/src/main/res/drawable/splash.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@drawable/splash_background" />
+          </layer-list>
+          EOF
+          fi
+
+      - name: Install BlockMateNative Android plugin
+        run: |
+          PKG_DIR="android/app/src/main/java/com/blockmate/madebyanas"
+          mkdir -p "$PKG_DIR"
+
+          cat > "$PKG_DIR/BlockMateNativePlugin.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.app.Activity;
+          import android.app.ActivityManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.graphics.drawable.BitmapDrawable;
+          import android.graphics.drawable.Drawable;
+          import android.net.ConnectivityManager;
+          import android.net.Network;
+          import android.net.NetworkCapabilities;
+          import android.os.BatteryManager;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.os.PowerManager;
+          import android.os.StatFs;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import android.util.DisplayMetrics;
+          import android.view.Display;
+          import android.view.WindowManager;
+
+          import com.getcapacitor.JSArray;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.ByteArrayOutputStream;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          @CapacitorPlugin(name = "BlockMateNative")
+          public class BlockMateNativePlugin extends Plugin {
+
+              private static String mapCategory(ApplicationInfo info) {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      switch (info.category) {
+                          case ApplicationInfo.CATEGORY_GAME:
+                              return "Games";
+                          case ApplicationInfo.CATEGORY_SOCIAL:
+                              return "Social";
+                          case ApplicationInfo.CATEGORY_VIDEO:
+                              return "Video";
+                          default:
+                              break;
+                      }
+                  }
+                  return "";
+              }
+
+              private static boolean isProtectedPkg(String pkg, String ownPkg) {
+                  if (pkg.equals(ownPkg)) return true;
+                  return pkg.equals("com.android.settings")
+                      || pkg.equals("com.android.systemui")
+                      || pkg.equals("com.android.phone")
+                      || pkg.equals("com.android.dialer")
+                      || pkg.equals("com.google.android.dialer")
+                      || pkg.equals("com.android.emergency")
+                      || pkg.equals("com.android.server.telecom")
+                      || pkg.equals("com.android.packageinstaller")
+                      || pkg.equals("com.google.android.packageinstaller");
+              }
+
+              private static String drawableToBase64(Drawable drawable) {
+                  if (drawable == null) return "";
+                  try {
+                      final int size = 72;
+                      Bitmap bitmap;
+                      if (drawable instanceof BitmapDrawable && ((BitmapDrawable) drawable).getBitmap() != null) {
+                          Bitmap src = ((BitmapDrawable) drawable).getBitmap();
+                          bitmap = Bitmap.createScaledBitmap(src, size, size, true);
+                      } else {
+                          bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                          Canvas canvas = new Canvas(bitmap);
+                          drawable.setBounds(0, 0, size, size);
+                          drawable.draw(canvas);
+                      }
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      bitmap.compress(Bitmap.CompressFormat.PNG, 90, out);
+                      byte[] bytes = out.toByteArray();
+                      return "data:image/png;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
+                  } catch (Throwable ignored) {
+                      return "";
+                  }
+              }
+
+              @PluginMethod
+              public void getInstalledApps(PluginCall call) {
+                  final Context context = getContext();
+                  if (context == null) {
+                      call.reject("Context unavailable");
+                      return;
+                  }
+                  new Thread(() -> {
+                      try {
+                          PackageManager pm = context.getPackageManager();
+                          String ownPkg = context.getPackageName();
+                          Intent launcherIntent = new Intent(Intent.ACTION_MAIN, null);
+                          launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+                          List<ResolveInfo> resolved = pm.queryIntentActivities(launcherIntent, 0);
+                          Set<String> seen = new HashSet<>();
+                          JSArray apps = new JSArray();
+
+                          for (ResolveInfo ri : resolved) {
+                              if (ri == null || ri.activityInfo == null) continue;
+                              String pkg = ri.activityInfo.packageName;
+                              if (pkg == null || seen.contains(pkg)) continue;
+                              seen.add(pkg);
+
+                              try {
+                                  ApplicationInfo ai = ri.activityInfo.applicationInfo;
+                                  CharSequence rawLabel = ri.loadLabel(pm);
+                                  String label = (rawLabel != null && rawLabel.length() > 0) ? rawLabel.toString() : pkg;
+                                  boolean isSystem = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                                  String iconData = drawableToBase64(ri.loadIcon(pm));
+
+                                  JSObject obj = new JSObject();
+                                  obj.put("packageName", pkg);
+                                  obj.put("label", label);
+                                  String cat = mapCategory(ai);
+                                  if (!cat.isEmpty()) obj.put("category", cat);
+                                  if (!iconData.isEmpty()) obj.put("icon", iconData);
+                                  obj.put("isSystem", isSystem);
+                                  obj.put("protected", isProtectedPkg(pkg, ownPkg));
+                                  apps.put(obj);
+                              } catch (Throwable ignored) {
+                                  // Skip individual unreadable app entries
+                              }
+                          }
+
+                          JSObject ret = new JSObject();
+                          ret.put("apps", apps);
+                          call.resolve(ret);
+                      } catch (Throwable err) {
+                          call.reject("Failed to scan installed apps: " + err.getMessage());
+                      }
+                  }).start();
+              }
+
+              @PluginMethod
+              public void getDeviceInfo(PluginCall call) {
+                  Context context = getContext();
+                  if (context == null) {
+                      call.reject("Context unavailable");
+                      return;
+                  }
+                  JSObject out = new JSObject();
+                  out.put("manufacturer", Build.MANUFACTURER != null ? Build.MANUFACTURER : "Android");
+                  out.put("brand", Build.BRAND != null ? Build.BRAND : "Android");
+                  out.put("model", Build.MODEL != null ? Build.MODEL : "Device");
+                  out.put("device", Build.DEVICE != null ? Build.DEVICE : "");
+                  out.put("osVersion", Build.VERSION.RELEASE != null ? Build.VERSION.RELEASE : "Unknown");
+                  out.put("sdkInt", Build.VERSION.SDK_INT);
+                  if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SECURITY_PATCH != null) {
+                      out.put("securityPatch", Build.VERSION.SECURITY_PATCH);
+                  }
+                  if (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0) {
+                      out.put("cpuAbi", Build.SUPPORTED_ABIS[0]);
+                  }
+                  out.put("cpuCores", Runtime.getRuntime().availableProcessors());
+
+                  // Live RAM stats
+                  try {
+                      ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                      if (am != null) {
+                          ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                          am.getMemoryInfo(mi);
+                          out.put("totalRamMb", Math.round(mi.totalMem / (1024.0 * 1024.0)));
+                          out.put("availableRamMb", Math.round(mi.availMem / (1024.0 * 1024.0)));
+                      }
+                  } catch (Throwable ignored) {}
+
+                  // Live internal storage stats
+                  try {
+                      StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                      double totalGb = (stat.getBlockCountLong() * (double) stat.getBlockSizeLong()) / (1024.0 * 1024.0 * 1024.0);
+                      double freeGb = (stat.getAvailableBlocksLong() * (double) stat.getBlockSizeLong()) / (1024.0 * 1024.0 * 1024.0);
+                      out.put("totalStorageGb", Math.round(totalGb * 10.0) / 10.0);
+                      out.put("freeStorageGb", Math.round(freeGb * 10.0) / 10.0);
+                  } catch (Throwable ignored) {}
+
+                  // Live battery level & charging state
+                  try {
+                      Intent batIntent = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                      if (batIntent != null) {
+                          int level = batIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                          int scale = batIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+                          int status = batIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                          if (level >= 0 && scale > 0) {
+                              out.put("batteryPercent", Math.round((level * 100f) / scale));
+                          }
+                          out.put("isCharging",
+                              status == BatteryManager.BATTERY_STATUS_CHARGING
+                              || status == BatteryManager.BATTERY_STATUS_FULL);
+                      }
+                  } catch (Throwable ignored) {}
+
+                  // Live display metrics
+                  try {
+                      Activity act = getActivity();
+                      WindowManager wm = (act != null)
+                          ? act.getWindowManager()
+                          : (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+                      DisplayMetrics dm = new DisplayMetrics();
+                      if (wm != null) {
+                          Display display = wm.getDefaultDisplay();
+                          if (display != null) {
+                              display.getRealMetrics(dm);
+                              out.put("screenWidth", dm.widthPixels);
+                              out.put("screenHeight", dm.heightPixels);
+                              out.put("densityDpi", dm.densityDpi);
+                              out.put("refreshRateHz", display.getRefreshRate());
+                          }
+                      }
+                  } catch (Throwable ignored) {}
+
+                  // Live network transport
+                  try {
+                      ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                      String net = "Offline";
+                      if (cm != null && Build.VERSION.SDK_INT >= 23) {
+                          Network active = cm.getActiveNetwork();
+                          if (active != null) {
+                              NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                              if (caps != null) {
+                                  if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                                      net = "Wi-Fi";
+                                  } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                                      net = "Mobile Data";
+                                  } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                                      net = "Ethernet";
+                                  } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                                      net = "VPN";
+                                  } else {
+                                      net = "Online";
+                                  }
+                              }
+                          }
+                      }
+                      out.put("networkType", net);
+                  } catch (Throwable ignored) {}
+
+                  // Battery optimization status
+                  try {
+                      if (Build.VERSION.SDK_INT >= 23) {
+                          PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                          if (pm != null) {
+                              out.put("batteryUnrestricted", pm.isIgnoringBatteryOptimizations(context.getPackageName()));
+                          }
+                      }
+                  } catch (Throwable ignored) {}
+
+                  // Private DNS mode (Android 9+)
+                  try {
+                      if (Build.VERSION.SDK_INT >= 28) {
+                          String mode = Settings.Global.getString(context.getContentResolver(), "private_dns_mode");
+                          if (mode != null && !mode.isEmpty()) {
+                              out.put("privateDnsMode", mode);
+                          }
+                      }
+                  } catch (Throwable ignored) {}
+
+                  call.resolve(out);
+              }
+          }
+          JAVA
+
+          cat > "$PKG_DIR/MainActivity.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(BlockMateNativePlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
+
+          python3 - << 'PY'
+          import xml.etree.ElementTree as ET
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID_NS)
+
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+          name_attr = f"{{{ANDROID_NS}}}name"
+
+          existing_perms = {
+              el.attrib.get(name_attr)
+              for el in root.findall("uses-permission")
+          }
+          for perm in [
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.QUERY_ALL_PACKAGES",
+          ]:
+              if perm not in existing_perms:
+                  el = ET.Element("uses-permission", {name_attr: perm})
+                  root.insert(0, el)
+
+          has_queries = any(
+              el.tag == "queries" and any(
+                  act.attrib.get(name_attr) == "android.intent.action.MAIN"
+                  for act in el.findall(".//action")
+              )
+              for el in list(root)
+          )
+          if not has_queries:
+              queries = ET.Element("queries")
+              intent = ET.SubElement(queries, "intent")
+              ET.SubElement(intent, "action", {name_attr: "android.intent.action.MAIN"})
+              ET.SubElement(intent, "category", {name_attr: "android.intent.category.LAUNCHER"})
+              root.insert(0, queries)
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          PY
+
       - name: Determine build variant
         id: variant
         run: |

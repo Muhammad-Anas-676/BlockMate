@@ -3,7 +3,7 @@
   "appName": "BlockMate",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#0b1120",
+    "backgroundColor": "#2563EB",
     "allowMixedContent": false
   },
   "server": {

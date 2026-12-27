@@ -5,6 +5,7 @@ export interface AppEntry {
   label: string;
   category: 'Social' | 'Video' | 'Games' | 'Messaging' | 'Browser' | 'Other';
   color: string;
+  icon?: string;
   protected?: boolean;
 }
 

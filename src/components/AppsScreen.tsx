@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Lock, Plus, Search, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Lock, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { AppEntry, COMMON_APPS, isProtectedPackage } from '../core/appCatalog';
+import { fetchNativeInstalledApps, isNativeAndroid } from '../core/nativeBridge';
 import { Settings } from '../data/settings';
 import { FilterChip, SectionCard, SwitchRow } from './Common';
 
@@ -16,6 +17,35 @@ interface AppsScreenProps {
 
 const APP_COLORS = ['#0A6CF5', '#7C4DFF', '#009688', '#2E9E4F', '#F4691E', '#E53935', '#E91E63'];
 
+function AppAvatar({ app }: { app: AppEntry }) {
+  const [failed, setFailed] = useState(false);
+
+  if (app.icon && !failed) {
+    return (
+      <img
+        src={app.icon}
+        alt=""
+        width={40}
+        height={40}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+        className="w-10 h-10 rounded-xl object-contain shrink-0"
+      />
+    );
+  }
+
+  return (
+    <div
+      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white font-semibold text-[15px]"
+      style={{ backgroundColor: app.color }}
+      aria-hidden="true"
+    >
+      {app.label.charAt(0).toUpperCase()}
+    </div>
+  );
+}
+
 export function AppsScreen({
   settings,
   amoled,
@@ -29,9 +59,48 @@ export function AppsScreen({
   const [filter, setFilter] = useState<'all' | 'blocked'>('all');
   const [customPkg, setCustomPkg] = useState('');
   const [customLabel, setCustomLabel] = useState('');
+  const [nativeApps, setNativeApps] = useState<AppEntry[] | null>(null);
+  const [loadingApps, setLoadingApps] = useState(() => isNativeAndroid());
+
+  const loadInstalledApps = useCallback(
+    async (manual: boolean) => {
+      if (manual) setLoadingApps(true);
+      const apps = await fetchNativeInstalledApps();
+      setLoadingApps(false);
+      if (apps && apps.length > 0) {
+        setNativeApps(apps);
+        if (manual) {
+          onMessage(`Loaded ${apps.length} installed apps from device`);
+        }
+      } else if (manual) {
+        onMessage(
+          isNativeAndroid()
+            ? 'Could not read installed apps on this device'
+            : 'Showing app catalog in browser — install the APK for live device apps'
+        );
+      }
+    },
+    [onMessage]
+  );
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const apps = await fetchNativeInstalledApps();
+      if (!active) return;
+      if (apps && apps.length > 0) {
+        setNativeApps(apps);
+      }
+      setLoadingApps(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const allApps = useMemo(() => {
-    const merged = [...COMMON_APPS, ...settings.customApps];
+    const baseList = nativeApps && nativeApps.length > 0 ? nativeApps : COMMON_APPS;
+    const merged = [...baseList, ...settings.customApps];
     const seen = new Set<string>();
     return merged.filter((app) => {
       const k = app.packageName.toLowerCase();
@@ -39,7 +108,7 @@ export function AppsScreen({
       seen.add(k);
       return true;
     });
-  }, [settings.customApps]);
+  }, [nativeApps, settings.customApps]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -85,7 +154,7 @@ export function AppsScreen({
     }
   };
 
-  const addCustomApp = (e: React.FormEvent) => {
+  const addCustomApp = (e: FormEvent) => {
     e.preventDefault();
     const pkg = customPkg.trim().toLowerCase();
     if (!/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(pkg)) {
@@ -117,6 +186,10 @@ export function AppsScreen({
     onMessage(`Added ${newEntry.label}`);
   };
 
+  const sourceSummary = nativeApps
+    ? `${nativeApps.length} installed apps on device`
+    : 'Catalog preview in browser';
+
   return (
     <div className="bm-anim-view flex flex-col gap-4">
       <SectionCard amoled={amoled}>
@@ -124,8 +197,8 @@ export function AppsScreen({
           title="App Blocker"
           subtitle={
             settings.appBlockerOn
-              ? `${settings.blockedApps.length} apps blocked · obeys Schedule & PIN`
-              : 'Off · tap to enable foreground app blocking'
+              ? `${settings.blockedApps.length} blocked · ${sourceSummary}`
+              : `Off · ${sourceSummary}`
           }
           checked={settings.appBlockerOn}
           onChange={toggleMaster}
@@ -165,6 +238,21 @@ export function AppsScreen({
             selected={filter === 'blocked'}
             onClick={() => setFilter('blocked')}
           />
+          <button
+            type="button"
+            onClick={() => void loadInstalledApps(true)}
+            disabled={loadingApps}
+            aria-label="Refresh installed apps"
+            title="Refresh installed apps"
+            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-opacity hover:opacity-85 disabled:opacity-50"
+            style={{
+              backgroundColor: 'var(--bm-container)',
+              color: 'var(--bm-on-surface)',
+              border: '1px solid var(--bm-outline-variant)',
+            }}
+          >
+            <RefreshCw size={16} className={loadingApps ? 'animate-spin' : ''} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
@@ -215,7 +303,19 @@ export function AppsScreen({
         </div>
       </form>
 
-      {filtered.length === 0 ? (
+      {loadingApps && !nativeApps ? (
+        <div className="py-10 flex flex-col items-center text-center gap-2.5">
+          <RefreshCw
+            size={28}
+            className="animate-spin"
+            style={{ color: 'var(--bm-primary)' }}
+            aria-hidden="true"
+          />
+          <p className="text-[14px]" style={{ color: 'var(--bm-on-surface-variant)' }}>
+            Scanning installed apps on your device…
+          </p>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="py-10 flex flex-col items-center text-center gap-2">
           <ShieldAlert size={40} style={{ color: 'var(--bm-on-surface-variant)' }} />
           <p className="text-[14px]" style={{ color: 'var(--bm-on-surface-variant)' }}>
@@ -237,13 +337,7 @@ export function AppsScreen({
                   style={{ borderBottom: '1px solid var(--bm-outline-variant)' }}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div
-                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white font-semibold text-[15px]"
-                      style={{ backgroundColor: app.color }}
-                      aria-hidden="true"
-                    >
-                      {app.label.charAt(0).toUpperCase()}
-                    </div>
+                    <AppAvatar key={app.icon ?? app.packageName} app={app} />
                     <div className="min-w-0 flex-1">
                       <div
                         className="text-[15px] font-medium truncate"
