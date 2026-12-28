@@ -259,10 +259,1013 @@ jobs:
           EOF
           fi
 
-      - name: Install BlockMateNative Android plugin
+      - name: Install BlockMate native Android engine
         run: |
           PKG_DIR="android/app/src/main/java/com/blockmate/madebyanas"
           mkdir -p "$PKG_DIR"
+          mkdir -p android/app/src/main/res/drawable
+          mkdir -p android/app/src/main/res/xml
+          mkdir -p android/app/src/main/res/values
+
+          cat > android/app/src/main/res/drawable/ic_stat_shield.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M12,2L4,5v6.09c0,5.05 3.41,9.76 8,10.91 4.59,-1.15 8,-5.86 8,-10.91V5l-8,-3z" />
+          </vector>
+          EOF
+
+          cat > android/app/src/main/res/xml/accessibility_service_config.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="false"
+              android:description="@string/accessibility_service_description"
+              android:notificationTimeout="150" />
+          EOF
+
+          python3 - << 'PY'
+          import os, xml.etree.ElementTree as ET
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if os.path.exists(strings_path):
+              tree = ET.parse(strings_path)
+              root = tree.getroot()
+          else:
+              root = ET.Element("resources")
+              tree = ET.ElementTree(root)
+          existing = {el.attrib.get("name") for el in root.findall("string")}
+          if "accessibility_service_description" not in existing:
+              el = ET.SubElement(root, "string", {"name": "accessibility_service_description"})
+              el.text = "Detects when a blocked app opens so BlockMate can show the Block Shield. Never reads screen content, messages, or passwords."
+          tree.write(strings_path, encoding="utf-8", xml_declaration=True)
+          PY
+
+          cat > "$PKG_DIR/BlockMateStore.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+
+          import com.getcapacitor.JSArray;
+          import com.getcapacitor.JSObject;
+
+          import org.json.JSONArray;
+
+          import java.util.ArrayDeque;
+          import java.util.Calendar;
+          import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.Locale;
+          import java.util.Map;
+          import java.util.Set;
+
+          public final class BlockMateStore {
+              private static final String PREFS = "blockmate_engine";
+              private static final String[] REASONS = {
+                  "OWN_LIST", "SOCIAL", "ADS", "ADULT", "BROWSER_DNS", "APP"
+              };
+
+              private static volatile boolean sVpnRunning = false;
+              private static final Object LOG_LOCK = new Object();
+              private static final ArrayDeque<LogRecord> sLogs = new ArrayDeque<>();
+              private static final Map<String, Long> sRecentDedupe = new HashMap<>();
+              private static long sNextLogId = 1L;
+
+              private static final class LogRecord {
+                  final long id;
+                  final long time;
+                  final String domain;
+                  final String reason;
+
+                  LogRecord(long id, long time, String domain, String reason) {
+                      this.id = id;
+                      this.time = time;
+                      this.domain = domain;
+                      this.reason = reason;
+                  }
+              }
+
+              private BlockMateStore() {}
+
+              public static void setVpnRunning(boolean running) {
+                  sVpnRunning = running;
+              }
+
+              public static boolean isVpnRunning() {
+                  return sVpnRunning;
+              }
+
+              private static SharedPreferences prefs(Context ctx) {
+                  return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+              }
+
+              public static String normalizeDomain(String raw) {
+                  if (raw == null) return "";
+                  String s = raw.trim().toLowerCase(Locale.US);
+                  if (s.startsWith("http://")) s = s.substring(7);
+                  else if (s.startsWith("https://")) s = s.substring(8);
+                  int slash = s.indexOf('/');
+                  if (slash >= 0) s = s.substring(0, slash);
+                  int colon = s.indexOf(':');
+                  if (colon >= 0) s = s.substring(0, colon);
+                  while (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+                  while (s.startsWith(".")) s = s.substring(1);
+                  return s;
+              }
+
+              private static Set<String> toNormalizedSet(JSONArray arr) {
+                  Set<String> out = new HashSet<>();
+                  if (arr == null) return out;
+                  for (int i = 0; i < arr.length(); i++) {
+                      String d = normalizeDomain(arr.optString(i, ""));
+                      if (!d.isEmpty()) out.add(d);
+                  }
+                  return out;
+              }
+
+              private static Set<String> toPackageSet(JSONArray arr) {
+                  Set<String> out = new HashSet<>();
+                  if (arr == null) return out;
+                  for (int i = 0; i < arr.length(); i++) {
+                      String p = arr.optString(i, "").trim();
+                      if (!p.isEmpty()) out.add(p);
+                  }
+                  return out;
+              }
+
+              public static void saveRules(Context ctx, JSObject data) {
+                  if (data == null) return;
+                  SharedPreferences.Editor ed = prefs(ctx).edit();
+                  ed.putBoolean("blockOwn", data.optBoolean("blockOwn", true));
+                  ed.putBoolean("blockAdult", data.optBoolean("blockAdult", false));
+                  ed.putBoolean("blockAds", data.optBoolean("blockAds", false));
+                  ed.putBoolean("blockSocial", data.optBoolean("blockSocial", false));
+                  ed.putBoolean("appBlockerOn", data.optBoolean("appBlockerOn", false));
+                  ed.putBoolean("scheduleOn", data.optBoolean("scheduleOn", false));
+                  ed.putInt("scheduleStart", data.optInt("scheduleStart", 22 * 60));
+                  ed.putInt("scheduleEnd", data.optInt("scheduleEnd", 6 * 60));
+                  ed.putString("blockListJson", new JSONArray(toNormalizedSet(data.optJSONArray("blockList"))).toString());
+                  ed.putString("allowListJson", new JSONArray(toNormalizedSet(data.optJSONArray("allowList"))).toString());
+                  ed.putString("socialListJson", new JSONArray(toNormalizedSet(data.optJSONArray("socialList"))).toString());
+                  ed.putString("adsListJson", new JSONArray(toNormalizedSet(data.optJSONArray("adsList"))).toString());
+                  ed.putString("blockedAppsJson", new JSONArray(toPackageSet(data.optJSONArray("blockedApps"))).toString());
+                  ed.apply();
+              }
+
+              private static Set<String> readSet(SharedPreferences sp, String key) {
+                  Set<String> out = new HashSet<>();
+                  String json = sp.getString(key, "[]");
+                  try {
+                      JSONArray arr = new JSONArray(json);
+                      for (int i = 0; i < arr.length(); i++) {
+                          String v = arr.optString(i, "").trim();
+                          if (!v.isEmpty()) out.add(v);
+                      }
+                  } catch (Throwable ignored) {}
+                  return out;
+              }
+
+              public static boolean isScheduleActive(Context ctx) {
+                  SharedPreferences sp = prefs(ctx);
+                  if (!sp.getBoolean("scheduleOn", false)) return true;
+                  int start = sp.getInt("scheduleStart", 22 * 60);
+                  int end = sp.getInt("scheduleEnd", 6 * 60);
+                  if (start == end) return true;
+                  Calendar cal = Calendar.getInstance();
+                  int now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+                  if (start < end) return now >= start && now < end;
+                  return now >= start || now < end;
+              }
+
+              public static boolean matchesDomain(String domain, Set<String> set) {
+                  if (domain == null || domain.isEmpty() || set.isEmpty()) return false;
+                  String cur = domain;
+                  while (true) {
+                      if (set.contains(cur)) return true;
+                      int dot = cur.indexOf('.');
+                      if (dot < 0 || dot + 1 >= cur.length()) break;
+                      cur = cur.substring(dot + 1);
+                  }
+                  return false;
+              }
+
+              public static String decideDomain(Context ctx, String rawDomain) {
+                  String domain = normalizeDomain(rawDomain);
+                  if (domain.isEmpty()) return null;
+                  if (!isScheduleActive(ctx)) return null;
+
+                  SharedPreferences sp = prefs(ctx);
+                  Set<String> allow = readSet(sp, "allowListJson");
+                  if (matchesDomain(domain, allow)) return null;
+
+                  if ("use-application-dns.net".equals(domain)) {
+                      return "BROWSER_DNS";
+                  }
+                  if (sp.getBoolean("blockOwn", true)) {
+                      if (matchesDomain(domain, readSet(sp, "blockListJson"))) {
+                          return "OWN_LIST";
+                      }
+                  }
+                  if (sp.getBoolean("blockSocial", false)) {
+                      if (matchesDomain(domain, readSet(sp, "socialListJson"))) {
+                          return "SOCIAL";
+                      }
+                  }
+                  if (sp.getBoolean("blockAds", false)) {
+                      if (matchesDomain(domain, readSet(sp, "adsListJson"))) {
+                          return "ADS";
+                      }
+                  }
+                  return null;
+              }
+
+              public static boolean isFamilyFilterActive(Context ctx) {
+                  return prefs(ctx).getBoolean("blockAdult", false) && isScheduleActive(ctx);
+              }
+
+              public static boolean isAppBlockerActive(Context ctx) {
+                  return prefs(ctx).getBoolean("appBlockerOn", false) && isScheduleActive(ctx);
+              }
+
+              public static boolean isAppBlocked(Context ctx, String pkg) {
+                  if (pkg == null || pkg.isEmpty()) return false;
+                  return readSet(prefs(ctx), "blockedAppsJson").contains(pkg);
+              }
+
+              public static void recordBlock(Context ctx, String domainOrApp, String reason) {
+                  if (domainOrApp == null || domainOrApp.isEmpty() || reason == null) return;
+                  long now = System.currentTimeMillis();
+                  String dedupeKey = reason + ":" + domainOrApp;
+                  synchronized (LOG_LOCK) {
+                      Long prev = sRecentDedupe.get(dedupeKey);
+                      if (prev != null && (now - prev) < 3000L) {
+                          return;
+                      }
+                      sRecentDedupe.put(dedupeKey, now);
+                      if (sRecentDedupe.size() > 256) {
+                          sRecentDedupe.clear();
+                      }
+                      sLogs.addFirst(new LogRecord(sNextLogId++, now, domainOrApp, reason));
+                      while (sLogs.size() > 200) {
+                          sLogs.removeLast();
+                      }
+                  }
+                  SharedPreferences sp = prefs(ctx);
+                  int total = sp.getInt("totalBlocked", 0) + 1;
+                  String statKey = "stat_" + reason;
+                  int rCount = sp.getInt(statKey, 0) + 1;
+                  sp.edit()
+                      .putInt("totalBlocked", total)
+                      .putInt(statKey, rCount)
+                      .apply();
+              }
+
+              public static void clearLogs() {
+                  synchronized (LOG_LOCK) {
+                      sLogs.clear();
+                      sRecentDedupe.clear();
+                  }
+              }
+
+              public static JSObject getStatsAndLogs(Context ctx) {
+                  SharedPreferences sp = prefs(ctx);
+                  JSObject stats = new JSObject();
+                  for (String r : REASONS) {
+                      stats.put(r, sp.getInt("stat_" + r, 0));
+                  }
+                  JSArray logs = new JSArray();
+                  synchronized (LOG_LOCK) {
+                      for (LogRecord rec : sLogs) {
+                          JSObject o = new JSObject();
+                          o.put("id", rec.id);
+                          o.put("time", rec.time);
+                          o.put("domain", rec.domain);
+                          o.put("reason", rec.reason);
+                          logs.put(o);
+                      }
+                  }
+                  JSObject out = new JSObject();
+                  out.put("totalBlocked", sp.getInt("totalBlocked", 0));
+                  out.put("statsByReason", stats);
+                  out.put("recentLogs", logs);
+                  return out;
+              }
+          }
+          JAVA
+
+          cat > "$PKG_DIR/BlockMateVpnService.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.net.VpnService;
+          import android.os.Build;
+          import android.os.ParcelFileDescriptor;
+
+          import androidx.core.app.NotificationCompat;
+
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
+          import java.net.InetAddress;
+          import java.util.Arrays;
+          import java.util.Locale;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class BlockMateVpnService extends VpnService {
+              public static final String ACTION_START = "com.blockmate.madebyanas.VPN_START";
+              public static final String ACTION_STOP = "com.blockmate.madebyanas.VPN_STOP";
+
+              private static final String CHANNEL_ID = "blockmate_vpn";
+              private static final int NOTIF_ID = 1001;
+              private static final String TUN_IPV4 = "10.111.222.1";
+              private static final String DNS_IPV4 = "10.111.222.2";
+              private static final String TUN_IPV6 = "fd00:111:222::1";
+              private static final String DNS_IPV6 = "fd00:111:222::2";
+
+              private volatile boolean running = false;
+              private ParcelFileDescriptor vpnInterface;
+              private Thread readerThread;
+              private ExecutorService executor;
+              private final Object writeLock = new Object();
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  createChannel();
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  String action = intent != null ? intent.getAction() : ACTION_START;
+                  if (ACTION_STOP.equals(action)) {
+                      stopVpn();
+                      return START_NOT_STICKY;
+                  }
+                  enterForeground();
+                  if (!running) {
+                      startVpn();
+                  }
+                  return START_STICKY;
+              }
+
+              private void createChannel() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      if (nm != null) {
+                          NotificationChannel ch = new NotificationChannel(
+                              CHANNEL_ID,
+                              "BlockMate Protection",
+                              NotificationManager.IMPORTANCE_LOW
+                          );
+                          ch.setDescription("Shows when BlockMate local DNS protection is active.");
+                          ch.setShowBadge(false);
+                          nm.createNotificationChannel(ch);
+                      }
+                  }
+              }
+
+              private Notification buildNotification() {
+                  int immFlag = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+
+                  Intent openIntent = new Intent(this, MainActivity.class);
+                  openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  PendingIntent openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | immFlag);
+
+                  Intent stopIntent = new Intent(this, BlockMateVpnService.class);
+                  stopIntent.setAction(ACTION_STOP);
+                  PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | immFlag);
+
+                  return new NotificationCompat.Builder(this, CHANNEL_ID)
+                      .setSmallIcon(R.drawable.ic_stat_shield)
+                      .setContentTitle("BlockMate Protection Active")
+                      .setContentText("Filtering DNS locally on your device")
+                      .setOngoing(true)
+                      .setPriority(NotificationCompat.PRIORITY_LOW)
+                      .setContentIntent(openPi)
+                      .addAction(0, "Turn OFF", stopPi)
+                      .build();
+              }
+
+              private void enterForeground() {
+                  Notification notif = buildNotification();
+                  if (Build.VERSION.SDK_INT >= 34) {
+                      startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                  } else {
+                      startForeground(NOTIF_ID, notif);
+                  }
+              }
+
+              private synchronized void startVpn() {
+                  if (running) return;
+                  try {
+                      Builder builder = new Builder();
+                      builder.setSession("BlockMate DNS Filter");
+                      builder.setMtu(1500);
+                      builder.addAddress(TUN_IPV4, 32);
+                      builder.addDnsServer(DNS_IPV4);
+                      builder.addRoute(DNS_IPV4, 32);
+                      try {
+                          builder.addAddress(TUN_IPV6, 128);
+                          builder.addDnsServer(DNS_IPV6);
+                          builder.addRoute(DNS_IPV6, 128);
+                      } catch (Throwable ignored) {}
+                      try {
+                          builder.addDisallowedApplication(getPackageName());
+                      } catch (Throwable ignored) {}
+                      builder.setBlocking(true);
+
+                      vpnInterface = builder.establish();
+                      if (vpnInterface == null) {
+                          stopVpn();
+                          return;
+                      }
+
+                      running = true;
+                      BlockMateStore.setVpnRunning(true);
+                      executor = Executors.newFixedThreadPool(10);
+
+                      final ParcelFileDescriptor pfd = vpnInterface;
+                      readerThread = new Thread(() -> readLoop(pfd), "BlockMateVpnReader");
+                      readerThread.start();
+                  } catch (Throwable ignored) {
+                      stopVpn();
+                  }
+              }
+
+              private void readLoop(ParcelFileDescriptor pfd) {
+                  FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                  FileOutputStream out = new FileOutputStream(pfd.getFileDescriptor());
+                  byte[] buf = new byte[4096];
+                  while (running) {
+                      try {
+                          int len = in.read(buf);
+                          if (len <= 0) continue;
+                          final byte[] pkt = Arrays.copyOf(buf, len);
+                          ExecutorService ex = executor;
+                          if (ex != null && !ex.isShutdown()) {
+                              ex.execute(() -> handlePacket(pkt, out));
+                          }
+                      } catch (Throwable err) {
+                          if (!running) break;
+                      }
+                  }
+              }
+
+              private void handlePacket(byte[] pkt, FileOutputStream out) {
+                  if (pkt.length < 28) return;
+                  int version = (pkt[0] >> 4) & 0x0F;
+                  if (version == 4) {
+                      handleIpv4(pkt, out);
+                  } else if (version == 6) {
+                      handleIpv6(pkt, out);
+                  }
+              }
+
+              private void handleIpv4(byte[] pkt, FileOutputStream out) {
+                  int ihl = (pkt[0] & 0x0F) * 4;
+                  if (ihl < 20 || pkt.length < ihl + 8) return;
+                  if ((pkt[9] & 0xFF) != 17) return; // UDP only
+                  int srcPort = u16(pkt, ihl);
+                  int dstPort = u16(pkt, ihl + 2);
+                  int udpLen = u16(pkt, ihl + 4);
+                  if (dstPort != 53 || udpLen < 20 || ihl + udpLen > pkt.length) return;
+
+                  byte[] srcIp = Arrays.copyOfRange(pkt, 12, 16);
+                  byte[] dstIp = Arrays.copyOfRange(pkt, 16, 20);
+                  byte[] dnsQuery = Arrays.copyOfRange(pkt, ihl + 8, ihl + udpLen);
+
+                  byte[] dnsResp = processDnsQuery(dnsQuery);
+                  if (dnsResp == null) return;
+
+                  byte[] respPkt = buildIpv4Udp(dstIp, srcIp, dstPort, srcPort, dnsResp);
+                  writePacket(out, respPkt);
+              }
+
+              private void handleIpv6(byte[] pkt, FileOutputStream out) {
+                  if (pkt.length < 48) return;
+                  if ((pkt[6] & 0xFF) != 17) return; // UDP only
+                  int srcPort = u16(pkt, 40);
+                  int dstPort = u16(pkt, 42);
+                  int udpLen = u16(pkt, 44);
+                  if (dstPort != 53 || udpLen < 20 || 40 + udpLen > pkt.length) return;
+
+                  byte[] srcIp = Arrays.copyOfRange(pkt, 8, 24);
+                  byte[] dstIp = Arrays.copyOfRange(pkt, 24, 40);
+                  byte[] dnsQuery = Arrays.copyOfRange(pkt, 48, 40 + udpLen);
+
+                  byte[] dnsResp = processDnsQuery(dnsQuery);
+                  if (dnsResp == null) return;
+
+                  byte[] respPkt = buildIpv6Udp(dstIp, srcIp, dstPort, srcPort, dnsResp);
+                  writePacket(out, respPkt);
+              }
+
+              private byte[] processDnsQuery(byte[] query) {
+                  if (query.length < 12) return null;
+                  String domain = parseQName(query);
+                  if (!domain.isEmpty()) {
+                      String blockReason = BlockMateStore.decideDomain(this, domain);
+                      if (blockReason != null) {
+                          BlockMateStore.recordBlock(this, domain, blockReason);
+                          return buildNxDomainResponse(query);
+                      }
+                  }
+
+                  boolean family = BlockMateStore.isFamilyFilterActive(this);
+                  String[] upstreams = family
+                      ? new String[]{"1.1.1.3", "1.0.0.3"}
+                      : new String[]{"1.1.1.1", "1.0.0.1"};
+
+                  for (String ip : upstreams) {
+                      byte[] resp = forwardUdpDns(query, ip);
+                      if (resp != null) {
+                          if (family && !domain.isEmpty() && containsSinkhole(resp)) {
+                              BlockMateStore.recordBlock(this, domain, "ADULT");
+                          }
+                          return resp;
+                      }
+                  }
+                  return null;
+              }
+
+              private byte[] forwardUdpDns(byte[] query, String upstreamIp) {
+                  DatagramSocket socket = null;
+                  try {
+                      socket = new DatagramSocket();
+                      protect(socket);
+                      socket.setSoTimeout(2500);
+                      InetAddress addr = InetAddress.getByName(upstreamIp);
+                      DatagramPacket req = new DatagramPacket(query, query.length, addr, 53);
+                      socket.send(req);
+                      byte[] buf = new byte[4096];
+                      DatagramPacket res = new DatagramPacket(buf, buf.length);
+                      socket.receive(res);
+                      return Arrays.copyOf(buf, res.getLength());
+                  } catch (Throwable ignored) {
+                      return null;
+                  } finally {
+                      if (socket != null) socket.close();
+                  }
+              }
+
+              private void writePacket(FileOutputStream out, byte[] data) {
+                  synchronized (writeLock) {
+                      try {
+                          out.write(data);
+                          out.flush();
+                      } catch (Throwable ignored) {}
+                  }
+              }
+
+              private synchronized void stopVpn() {
+                  running = false;
+                  BlockMateStore.setVpnRunning(false);
+                  if (executor != null) {
+                      executor.shutdownNow();
+                      executor = null;
+                  }
+                  if (vpnInterface != null) {
+                      try {
+                          vpnInterface.close();
+                      } catch (Throwable ignored) {}
+                      vpnInterface = null;
+                  }
+                  if (readerThread != null) {
+                      readerThread.interrupt();
+                      readerThread = null;
+                  }
+                  if (Build.VERSION.SDK_INT >= 24) {
+                      stopForeground(STOP_FOREGROUND_REMOVE);
+                  } else {
+                      stopForeground(true);
+                  }
+                  stopSelf();
+              }
+
+              @Override
+              public void onRevoke() {
+                  stopVpn();
+                  super.onRevoke();
+              }
+
+              @Override
+              public void onDestroy() {
+                  stopVpn();
+                  super.onDestroy();
+              }
+
+              private static int u16(byte[] b, int off) {
+                  return ((b[off] & 0xFF) << 8) | (b[off + 1] & 0xFF);
+              }
+
+              private static void put16(byte[] b, int off, int v) {
+                  b[off] = (byte) ((v >> 8) & 0xFF);
+                  b[off + 1] = (byte) (v & 0xFF);
+              }
+
+              private static String parseQName(byte[] pkt) {
+                  StringBuilder sb = new StringBuilder();
+                  int pos = 12;
+                  while (pos < pkt.length) {
+                      int len = pkt[pos] & 0xFF;
+                      if (len == 0) break;
+                      if ((len & 0xC0) == 0xC0) break;
+                      pos++;
+                      if (pos + len > pkt.length) return "";
+                      if (sb.length() > 0) sb.append('.');
+                      for (int i = 0; i < len; i++) {
+                          sb.append((char) (pkt[pos + i] & 0xFF));
+                      }
+                      pos += len;
+                  }
+                  return sb.toString().toLowerCase(Locale.US);
+              }
+
+              private static int findQuestionEnd(byte[] pkt) {
+                  int pos = 12;
+                  while (pos < pkt.length) {
+                      int len = pkt[pos] & 0xFF;
+                      if (len == 0) {
+                          pos++;
+                          break;
+                      }
+                      if ((len & 0xC0) == 0xC0) {
+                          pos += 2;
+                          break;
+                      }
+                      pos += 1 + len;
+                  }
+                  if (pos + 4 <= pkt.length) return pos + 4;
+                  return -1;
+              }
+
+              private static byte[] buildNxDomainResponse(byte[] query) {
+                  int qEnd = findQuestionEnd(query);
+                  byte[] resp = qEnd > 12 ? Arrays.copyOf(query, qEnd) : Arrays.copyOf(query, 12);
+                  resp[2] = (byte) 0x81; // QR=1, RD=1
+                  resp[3] = (byte) 0x83; // RA=1, RCODE=3 (NXDOMAIN)
+                  put16(resp, 4, qEnd > 12 ? 1 : 0);
+                  put16(resp, 6, 0);
+                  put16(resp, 8, 0);
+                  put16(resp, 10, 0);
+                  return resp;
+              }
+
+              private static boolean containsSinkhole(byte[] resp) {
+                  if (resp.length < 12) return false;
+                  int qdCount = u16(resp, 4);
+                  int anCount = u16(resp, 6);
+                  if (anCount <= 0) return false;
+                  int pos = 12;
+                  for (int q = 0; q < qdCount; q++) {
+                      while (pos < resp.length) {
+                          int l = resp[pos] & 0xFF;
+                          if (l == 0) { pos++; break; }
+                          if ((l & 0xC0) == 0xC0) { pos += 2; break; }
+                          pos += 1 + l;
+                      }
+                      pos += 4;
+                  }
+                  for (int a = 0; a < anCount; a++) {
+                      if (pos >= resp.length) break;
+                      while (pos < resp.length) {
+                          int l = resp[pos] & 0xFF;
+                          if (l == 0) { pos++; break; }
+                          if ((l & 0xC0) == 0xC0) { pos += 2; break; }
+                          pos += 1 + l;
+                      }
+                      if (pos + 10 > resp.length) break;
+                      int type = u16(resp, pos);
+                      int rdLen = u16(resp, pos + 8);
+                      pos += 10;
+                      if (pos + rdLen > resp.length) break;
+                      if (type == 1 && rdLen == 4) {
+                          if (resp[pos] == 0 && resp[pos + 1] == 0 && resp[pos + 2] == 0 && resp[pos + 3] == 0) {
+                              return true;
+                          }
+                      } else if (type == 28 && rdLen == 16) {
+                          boolean allZero = true;
+                          for (int i = 0; i < 16; i++) {
+                              if (resp[pos + i] != 0) { allZero = false; break; }
+                          }
+                          if (allZero) return true;
+                      }
+                      pos += rdLen;
+                  }
+                  return false;
+              }
+
+              private static int onesComplementSum(byte[] data, int start, int len, int initial) {
+                  long sum = initial;
+                  int i = start;
+                  int end = start + len;
+                  while (i + 1 < end) {
+                      sum += ((data[i] & 0xFF) << 8) | (data[i + 1] & 0xFF);
+                      i += 2;
+                  }
+                  if (i < end) {
+                      sum += (data[i] & 0xFF) << 8;
+                  }
+                  while ((sum >> 16) != 0) {
+                      sum = (sum & 0xFFFF) + (sum >> 16);
+                  }
+                  return (int) sum;
+              }
+
+              private static byte[] buildIpv4Udp(byte[] srcIp, byte[] dstIp, int srcPort, int dstPort, byte[] payload) {
+                  int udpLen = 8 + payload.length;
+                  int totalLen = 20 + udpLen;
+                  byte[] pkt = new byte[totalLen];
+                  pkt[0] = 0x45; // IPv4, IHL=5
+                  put16(pkt, 2, totalLen);
+                  pkt[8] = 64; // TTL
+                  pkt[9] = 17; // UDP
+                  System.arraycopy(srcIp, 0, pkt, 12, 4);
+                  System.arraycopy(dstIp, 0, pkt, 16, 4);
+                  int ipCsum = (~onesComplementSum(pkt, 0, 20, 0)) & 0xFFFF;
+                  put16(pkt, 10, ipCsum);
+
+                  put16(pkt, 20, srcPort);
+                  put16(pkt, 22, dstPort);
+                  put16(pkt, 24, udpLen);
+                  put16(pkt, 26, 0); // UDP checksum optional on IPv4
+                  System.arraycopy(payload, 0, pkt, 28, payload.length);
+                  return pkt;
+              }
+
+              private static byte[] buildIpv6Udp(byte[] srcIp, byte[] dstIp, int srcPort, int dstPort, byte[] payload) {
+                  int udpLen = 8 + payload.length;
+                  byte[] pkt = new byte[40 + udpLen];
+                  pkt[0] = 0x60; // IPv6
+                  put16(pkt, 4, udpLen);
+                  pkt[6] = 17; // UDP
+                  pkt[7] = 64; // Hop Limit
+                  System.arraycopy(srcIp, 0, pkt, 8, 16);
+                  System.arraycopy(dstIp, 0, pkt, 24, 16);
+
+                  put16(pkt, 40, srcPort);
+                  put16(pkt, 42, dstPort);
+                  put16(pkt, 44, udpLen);
+                  put16(pkt, 46, 0);
+                  System.arraycopy(payload, 0, pkt, 48, payload.length);
+
+                  // Mandatory IPv6 UDP pseudo-header checksum
+                  int sum = onesComplementSum(pkt, 8, 32, 0);
+                  sum = onesComplementSum(new byte[]{
+                      (byte) ((udpLen >> 24) & 0xFF),
+                      (byte) ((udpLen >> 16) & 0xFF),
+                      (byte) ((udpLen >> 8) & 0xFF),
+                      (byte) (udpLen & 0xFF),
+                      0, 0, 0, 17
+                  }, 0, 8, sum);
+                  sum = onesComplementSum(pkt, 40, udpLen, sum);
+                  int csum = (~sum) & 0xFFFF;
+                  if (csum == 0) csum = 0xFFFF;
+                  put16(pkt, 46, csum);
+                  return pkt;
+              }
+          }
+          JAVA
+
+          cat > "$PKG_DIR/BlockShieldActivity.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          public class BlockShieldActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  String pkg = getIntent() != null ? getIntent().getStringExtra("pkg") : "";
+                  String label = getIntent() != null ? getIntent().getStringExtra("label") : "";
+                  if (label == null || label.isEmpty()) label = (pkg != null && !pkg.isEmpty()) ? pkg : "This app";
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  int pad = dp(28);
+                  root.setPadding(pad, pad, pad, pad);
+                  GradientDrawable bg = new GradientDrawable(
+                      GradientDrawable.Orientation.TL_BR,
+                      new int[]{Color.parseColor("#1D4ED8"), Color.parseColor("#0F172A")}
+                  );
+                  root.setBackground(bg);
+
+                  ImageView icon = new ImageView(this);
+                  icon.setImageResource(R.drawable.ic_stat_shield);
+                  icon.setColorFilter(Color.WHITE);
+                  int badgeSize = dp(84);
+                  LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(badgeSize, badgeSize);
+                  iconLp.bottomMargin = dp(24);
+                  icon.setPadding(dp(20), dp(20), dp(20), dp(20));
+                  GradientDrawable badgeBg = new GradientDrawable();
+                  badgeBg.setCornerRadius(dp(24));
+                  badgeBg.setColor(Color.argb(46, 255, 255, 255));
+                  badgeBg.setStroke(dp(1), Color.argb(90, 255, 255, 255));
+                  icon.setBackground(badgeBg);
+                  root.addView(icon, iconLp);
+
+                  TextView title = new TextView(this);
+                  title.setText(label + " is blocked");
+                  title.setTextColor(Color.WHITE);
+                  title.setTextSize(26);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  title.setGravity(Gravity.CENTER);
+                  root.addView(title);
+
+                  if (pkg != null && !pkg.isEmpty()) {
+                      TextView pkgTv = new TextView(this);
+                      pkgTv.setText(pkg);
+                      pkgTv.setTextColor(Color.argb(180, 255, 255, 255));
+                      pkgTv.setTextSize(13);
+                      pkgTv.setGravity(Gravity.CENTER);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      );
+                      lp.topMargin = dp(6);
+                      root.addView(pkgTv, lp);
+                  }
+
+                  TextView desc = new TextView(this);
+                  desc.setText("Blocked by your BlockMate App Blocker rules.");
+                  desc.setTextColor(Color.argb(215, 255, 255, 255));
+                  desc.setTextSize(15);
+                  desc.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.WRAP_CONTENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  descLp.topMargin = dp(16);
+                  descLp.bottomMargin = dp(32);
+                  root.addView(desc, descLp);
+
+                  Button openBtn = makePillButton("Open BlockMate", Color.WHITE, Color.parseColor("#1D4ED8"));
+                  openBtn.setOnClickListener(v -> {
+                      Intent i = new Intent(this, MainActivity.class);
+                      i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      startActivity(i);
+                      finish();
+                  });
+                  LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+                  );
+                  root.addView(openBtn, btnLp);
+
+                  Button homeBtn = makePillButton("Back to Home", Color.argb(38, 255, 255, 255), Color.WHITE);
+                  homeBtn.setOnClickListener(v -> {
+                      Intent home = new Intent(Intent.ACTION_MAIN);
+                      home.addCategory(Intent.CATEGORY_HOME);
+                      home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      startActivity(home);
+                      finish();
+                  });
+                  LinearLayout.LayoutParams homeLp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+                  );
+                  homeLp.topMargin = dp(12);
+                  root.addView(homeBtn, homeLp);
+
+                  setContentView(root);
+              }
+
+              private Button makePillButton(String text, int bgColor, int textColor) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextColor(textColor);
+                  b.setTextSize(15);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  GradientDrawable gd = new GradientDrawable();
+                  gd.setCornerRadius(dp(26));
+                  gd.setColor(bgColor);
+                  b.setBackground(gd);
+                  return b;
+              }
+
+              private int dp(int value) {
+                  return Math.round(value * getResources().getDisplayMetrics().density);
+              }
+          }
+          JAVA
+
+          cat > "$PKG_DIR/BlockMateAccessibilityService.java" << 'JAVA'
+          package com.blockmate.madebyanas;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageManager;
+          import android.provider.Settings;
+          import android.text.TextUtils;
+          import android.view.accessibility.AccessibilityEvent;
+
+          public class BlockMateAccessibilityService extends AccessibilityService {
+              private String lastBlockedPkg = "";
+              private long lastBlockedAt = 0L;
+
+              public static boolean isEnabled(Context ctx) {
+                  try {
+                      String enabled = Settings.Secure.getString(
+                          ctx.getContentResolver(),
+                          Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                      );
+                      if (TextUtils.isEmpty(enabled)) return false;
+                      String pkg = ctx.getPackageName();
+                      String full = pkg + "/" + BlockMateAccessibilityService.class.getName();
+                      String shortName = pkg + "/." + BlockMateAccessibilityService.class.getSimpleName();
+                      String lower = enabled.toLowerCase();
+                      return lower.contains(full.toLowerCase()) || lower.contains(shortName.toLowerCase());
+                  } catch (Throwable ignored) {
+                      return false;
+                  }
+              }
+
+              private static boolean isProtected(String pkg, String ownPkg) {
+                  if (pkg.equals(ownPkg)) return true;
+                  return pkg.equals("com.android.settings")
+                      || pkg.equals("com.android.systemui")
+                      || pkg.equals("com.android.phone")
+                      || pkg.equals("com.android.dialer")
+                      || pkg.equals("com.google.android.dialer")
+                      || pkg.equals("com.android.emergency")
+                      || pkg.equals("com.android.server.telecom")
+                      || pkg.equals("com.android.packageinstaller")
+                      || pkg.equals("com.google.android.packageinstaller");
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) {
+                  if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                      return;
+                  }
+                  CharSequence rawPkg = event.getPackageName();
+                  if (rawPkg == null) return;
+                  String pkg = rawPkg.toString();
+                  if (pkg.isEmpty() || isProtected(pkg, getPackageName())) return;
+                  if (!BlockMateStore.isAppBlockerActive(this)) return;
+                  if (!BlockMateStore.isAppBlocked(this, pkg)) return;
+
+                  long now = System.currentTimeMillis();
+                  if (pkg.equals(lastBlockedPkg) && (now - lastBlockedAt) < 1200L) {
+                      return;
+                  }
+                  lastBlockedPkg = pkg;
+                  lastBlockedAt = now;
+
+                  String label = pkg;
+                  try {
+                      PackageManager pm = getPackageManager();
+                      ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                      CharSequence cs = pm.getApplicationLabel(ai);
+                      if (cs != null && cs.length() > 0) label = cs.toString();
+                  } catch (Throwable ignored) {}
+
+                  BlockMateStore.recordBlock(this, label, "APP");
+                  performGlobalAction(GLOBAL_ACTION_HOME);
+
+                  Intent shield = new Intent(this, BlockShieldActivity.class);
+                  shield.putExtra("pkg", pkg);
+                  shield.putExtra("label", label);
+                  shield.setFlags(
+                      Intent.FLAG_ACTIVITY_NEW_TASK
+                      | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                      | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                  );
+                  startActivity(shield);
+              }
+
+              @Override
+              public void onInterrupt() {}
+          }
+          JAVA
 
           cat > "$PKG_DIR/BlockMateNativePlugin.java" << 'JAVA'
           package com.blockmate.madebyanas;
@@ -282,6 +1285,7 @@ jobs:
           import android.net.ConnectivityManager;
           import android.net.Network;
           import android.net.NetworkCapabilities;
+          import android.net.VpnService;
           import android.os.BatteryManager;
           import android.os.Build;
           import android.os.Environment;
@@ -293,11 +1297,14 @@ jobs:
           import android.view.Display;
           import android.view.WindowManager;
 
+          import androidx.activity.result.ActivityResult;
+
           import com.getcapacitor.JSArray;
           import com.getcapacitor.JSObject;
           import com.getcapacitor.Plugin;
           import com.getcapacitor.PluginCall;
           import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.ActivityCallback;
           import com.getcapacitor.annotation.CapacitorPlugin;
 
           import java.io.ByteArrayOutputStream;
@@ -360,6 +1367,170 @@ jobs:
                   }
               }
 
+              private static String readPrivateDnsMode(Context context) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 28) {
+                          return Settings.Global.getString(context.getContentResolver(), "private_dns_mode");
+                      }
+                  } catch (Throwable ignored) {}
+                  return null;
+              }
+
+              private void launchVpnService(Context context, PluginCall call) {
+                  try {
+                      Intent intent = new Intent(context, BlockMateVpnService.class);
+                      intent.setAction(BlockMateVpnService.ACTION_START);
+                      if (Build.VERSION.SDK_INT >= 26) {
+                          context.startForegroundService(intent);
+                      } else {
+                          context.startService(intent);
+                      }
+                      new Thread(() -> {
+                          boolean active = false;
+                          for (int i = 0; i < 20; i++) {
+                              if (BlockMateStore.isVpnRunning()) {
+                                  active = true;
+                                  break;
+                              }
+                              try {
+                                  Thread.sleep(100);
+                              } catch (InterruptedException ignored) {
+                                  break;
+                              }
+                          }
+                          JSObject res = new JSObject();
+                          res.put("started", active);
+                          res.put("vpnRunning", active);
+                          if (!active) res.put("reason", "start_failed");
+                          call.resolve(res);
+                      }).start();
+                  } catch (Throwable err) {
+                      JSObject res = new JSObject();
+                      res.put("started", false);
+                      res.put("vpnRunning", false);
+                      res.put("reason", err.getMessage() != null ? err.getMessage() : "start_error");
+                      call.resolve(res);
+                  }
+              }
+
+              @PluginMethod
+              public void syncRules(PluginCall call) {
+                  Context context = getContext();
+                  if (context == null) {
+                      call.reject("Context unavailable");
+                      return;
+                  }
+                  BlockMateStore.saveRules(context, call.getData());
+                  JSObject ok = new JSObject();
+                  ok.put("ok", true);
+                  call.resolve(ok);
+              }
+
+              @PluginMethod
+              public void startVpn(PluginCall call) {
+                  Context context = getContext();
+                  if (context == null) {
+                      call.reject("Context unavailable");
+                      return;
+                  }
+                  Intent prepareIntent = VpnService.prepare(context);
+                  if (prepareIntent != null) {
+                      startActivityForResult(call, prepareIntent, "vpnPermissionResult");
+                  } else {
+                      launchVpnService(context, call);
+                  }
+              }
+
+              @ActivityCallback
+              private void vpnPermissionResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  Context context = getContext();
+                  if (result != null && result.getResultCode() == Activity.RESULT_OK && context != null) {
+                      launchVpnService(context, call);
+                  } else {
+                      JSObject res = new JSObject();
+                      res.put("started", false);
+                      res.put("vpnRunning", false);
+                      res.put("reason", "permission_denied");
+                      call.resolve(res);
+                  }
+              }
+
+              @PluginMethod
+              public void stopVpn(PluginCall call) {
+                  Context context = getContext();
+                  if (context != null) {
+                      Intent intent = new Intent(context, BlockMateVpnService.class);
+                      intent.setAction(BlockMateVpnService.ACTION_STOP);
+                      try {
+                          context.startService(intent);
+                      } catch (Throwable ignored) {}
+                      try {
+                          context.stopService(new Intent(context, BlockMateVpnService.class));
+                      } catch (Throwable ignored) {}
+                  }
+                  BlockMateStore.setVpnRunning(false);
+                  JSObject res = new JSObject();
+                  res.put("vpnRunning", false);
+                  call.resolve(res);
+              }
+
+              @PluginMethod
+              public void getProtectionStatus(PluginCall call) {
+                  Context context = getContext();
+                  if (context == null) {
+                      call.reject("Context unavailable");
+                      return;
+                  }
+                  JSObject out = BlockMateStore.getStatsAndLogs(context);
+                  out.put("vpnRunning", BlockMateStore.isVpnRunning());
+                  out.put("vpnPrepared", VpnService.prepare(context) == null);
+                  out.put("accessibilityEnabled", BlockMateAccessibilityService.isEnabled(context));
+                  String pdns = readPrivateDnsMode(context);
+                  if (pdns != null && !pdns.isEmpty()) out.put("privateDnsMode", pdns);
+                  call.resolve(out);
+              }
+
+              @PluginMethod
+              public void clearBlockLog(PluginCall call) {
+                  BlockMateStore.clearLogs();
+                  JSObject out = new JSObject();
+                  out.put("ok", true);
+                  call.resolve(out);
+              }
+
+              @PluginMethod
+              public void openAccessibilitySettings(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                      i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      JSObject out = new JSObject();
+                      out.put("ok", true);
+                      call.resolve(out);
+                  } catch (Throwable err) {
+                      call.reject("Could not open Accessibility settings");
+                  }
+              }
+
+              @PluginMethod
+              public void openPrivateDnsSettings(PluginCall call) {
+                  try {
+                      Intent i = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
+                      i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                  } catch (Throwable ignored) {
+                      try {
+                          Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                          fallback.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          getContext().startActivity(fallback);
+                      } catch (Throwable ignored2) {}
+                  }
+                  JSObject out = new JSObject();
+                  out.put("ok", true);
+                  call.resolve(out);
+              }
+
               @PluginMethod
               public void getInstalledApps(PluginCall call) {
                   final Context context = getContext();
@@ -400,9 +1571,7 @@ jobs:
                                   obj.put("isSystem", isSystem);
                                   obj.put("protected", isProtectedPkg(pkg, ownPkg));
                                   apps.put(obj);
-                              } catch (Throwable ignored) {
-                                  // Skip individual unreadable app entries
-                              }
+                              } catch (Throwable ignored) {}
                           }
 
                           JSObject ret = new JSObject();
@@ -436,7 +1605,6 @@ jobs:
                   }
                   out.put("cpuCores", Runtime.getRuntime().availableProcessors());
 
-                  // Live RAM stats
                   try {
                       ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
                       if (am != null) {
@@ -447,7 +1615,6 @@ jobs:
                       }
                   } catch (Throwable ignored) {}
 
-                  // Live internal storage stats
                   try {
                       StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
                       double totalGb = (stat.getBlockCountLong() * (double) stat.getBlockSizeLong()) / (1024.0 * 1024.0 * 1024.0);
@@ -456,7 +1623,6 @@ jobs:
                       out.put("freeStorageGb", Math.round(freeGb * 10.0) / 10.0);
                   } catch (Throwable ignored) {}
 
-                  // Live battery level & charging state
                   try {
                       Intent batIntent = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                       if (batIntent != null) {
@@ -472,7 +1638,6 @@ jobs:
                       }
                   } catch (Throwable ignored) {}
 
-                  // Live display metrics
                   try {
                       Activity act = getActivity();
                       WindowManager wm = (act != null)
@@ -491,7 +1656,6 @@ jobs:
                       }
                   } catch (Throwable ignored) {}
 
-                  // Live network transport
                   try {
                       ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
                       String net = "Offline";
@@ -517,7 +1681,6 @@ jobs:
                       out.put("networkType", net);
                   } catch (Throwable ignored) {}
 
-                  // Battery optimization status
                   try {
                       if (Build.VERSION.SDK_INT >= 23) {
                           PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -527,15 +1690,10 @@ jobs:
                       }
                   } catch (Throwable ignored) {}
 
-                  // Private DNS mode (Android 9+)
-                  try {
-                      if (Build.VERSION.SDK_INT >= 28) {
-                          String mode = Settings.Global.getString(context.getContentResolver(), "private_dns_mode");
-                          if (mode != null && !mode.isEmpty()) {
-                              out.put("privateDnsMode", mode);
-                          }
-                      }
-                  } catch (Throwable ignored) {}
+                  String pdns = readPrivateDnsMode(context);
+                  if (pdns != null && !pdns.isEmpty()) {
+                      out.put("privateDnsMode", pdns);
+                  }
 
                   call.resolve(out);
               }
@@ -567,18 +1725,29 @@ jobs:
           tree = ET.parse(manifest_path)
           root = tree.getroot()
           name_attr = f"{{{ANDROID_NS}}}name"
+          perm_attr = f"{{{ANDROID_NS}}}permission"
+          exp_attr = f"{{{ANDROID_NS}}}exported"
+          fg_attr = f"{{{ANDROID_NS}}}foregroundServiceType"
+          res_attr = f"{{{ANDROID_NS}}}resource"
+          val_attr = f"{{{ANDROID_NS}}}value"
+          theme_attr = f"{{{ANDROID_NS}}}theme"
+          excl_attr = f"{{{ANDROID_NS}}}excludeFromRecents"
+          launch_attr = f"{{{ANDROID_NS}}}launchMode"
 
           existing_perms = {
               el.attrib.get(name_attr)
               for el in root.findall("uses-permission")
           }
           for perm in [
+              "android.permission.INTERNET",
               "android.permission.ACCESS_NETWORK_STATE",
               "android.permission.QUERY_ALL_PACKAGES",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+              "android.permission.POST_NOTIFICATIONS",
           ]:
               if perm not in existing_perms:
-                  el = ET.Element("uses-permission", {name_attr: perm})
-                  root.insert(0, el)
+                  root.insert(0, ET.Element("uses-permission", {name_attr: perm}))
 
           has_queries = any(
               el.tag == "queries" and any(
@@ -593,6 +1762,49 @@ jobs:
               ET.SubElement(intent, "action", {name_attr: "android.intent.action.MAIN"})
               ET.SubElement(intent, "category", {name_attr: "android.intent.category.LAUNCHER"})
               root.insert(0, queries)
+
+          app = root.find("application")
+          if app is not None:
+              existing_services = {el.attrib.get(name_attr) for el in app.findall("service")}
+              vpn_name = "com.blockmate.madebyanas.BlockMateVpnService"
+              if vpn_name not in existing_services:
+                  svc = ET.SubElement(app, "service", {
+                      name_attr: vpn_name,
+                      perm_attr: "android.permission.BIND_VPN_SERVICE",
+                      exp_attr: "true",
+                      fg_attr: "specialUse",
+                  })
+                  flt = ET.SubElement(svc, "intent-filter")
+                  ET.SubElement(flt, "action", {name_attr: "android.net.VpnService"})
+                  ET.SubElement(svc, "property", {
+                      name_attr: "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE",
+                      val_attr: "Local DNS filtering VPN service to block user-selected domains on-device.",
+                  })
+
+              acc_name = "com.blockmate.madebyanas.BlockMateAccessibilityService"
+              if acc_name not in existing_services:
+                  acc = ET.SubElement(app, "service", {
+                      name_attr: acc_name,
+                      perm_attr: "android.permission.BIND_ACCESSIBILITY_SERVICE",
+                      exp_attr: "true",
+                  })
+                  flt = ET.SubElement(acc, "intent-filter")
+                  ET.SubElement(flt, "action", {name_attr: "android.accessibilityservice.AccessibilityService"})
+                  ET.SubElement(acc, "meta-data", {
+                      name_attr: "android.accessibilityservice",
+                      res_attr: "@xml/accessibility_service_config",
+                  })
+
+              existing_activities = {el.attrib.get(name_attr) for el in app.findall("activity")}
+              shield_name = "com.blockmate.madebyanas.BlockShieldActivity"
+              if shield_name not in existing_activities:
+                  ET.SubElement(app, "activity", {
+                      name_attr: shield_name,
+                      exp_attr: "false",
+                      excl_attr: "true",
+                      launch_attr: "singleTask",
+                      theme_attr: "@style/AppTheme.NoActionBar",
+                  })
 
           tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
           PY

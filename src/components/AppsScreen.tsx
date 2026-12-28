@@ -13,6 +13,8 @@ interface AppsScreenProps {
   onRequestConsent: (onAgreed: () => void) => void;
   onTriggerShield: (app: AppEntry) => void;
   onMessage: (text: string) => void;
+  accessibilityEnabled?: boolean | null;
+  onOpenAccessibilitySettings?: () => void;
 }
 
 const APP_COLORS = ['#0A6CF5', '#7C4DFF', '#009688', '#2E9E4F', '#F4691E', '#E53935', '#E91E63'];
@@ -54,6 +56,8 @@ export function AppsScreen({
   onRequestConsent,
   onTriggerShield,
   onMessage,
+  accessibilityEnabled = null,
+  onOpenAccessibilitySettings,
 }: AppsScreenProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'blocked'>('all');
@@ -203,6 +207,34 @@ export function AppsScreen({
           checked={settings.appBlockerOn}
           onChange={toggleMaster}
         />
+        {isNativeAndroid() && accessibilityEnabled === false && (
+          <div
+            className="mx-4 mb-4 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-[13px]"
+            style={{
+              backgroundColor: 'var(--bm-error-container)',
+              color: 'var(--bm-on-error-container)',
+            }}
+          >
+            <div className="leading-snug">
+              <strong className="font-semibold">Accessibility is OFF.</strong> Enable
+              BlockMate in Android Accessibility settings so blocked apps are intercepted in
+              real time.
+            </div>
+            {onOpenAccessibilitySettings && (
+              <button
+                type="button"
+                onClick={onOpenAccessibilitySettings}
+                className="px-4 h-9 rounded-full text-[12.5px] font-semibold whitespace-nowrap shrink-0 self-start sm:self-center"
+                style={{
+                  backgroundColor: 'var(--bm-error)',
+                  color: 'var(--bm-on-error)',
+                }}
+              >
+                Open settings
+              </button>
+            )}
+          </div>
+        )}
       </SectionCard>
 
       <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center">

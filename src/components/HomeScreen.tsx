@@ -20,6 +20,8 @@ interface HomeScreenProps {
   ) => void;
   onOpenRecommendation: (rec: DeviceRecommendation) => void;
   onDismissRecommendation: (id: string) => void;
+  privateDnsActive?: boolean;
+  onOpenPrivateDnsSettings?: () => void;
 }
 
 export function HomeScreen({
@@ -32,6 +34,8 @@ export function HomeScreen({
   onToggleRule,
   onOpenRecommendation,
   onDismissRecommendation,
+  privateDnsActive = false,
+  onOpenPrivateDnsSettings,
 }: HomeScreenProps) {
   const on = protection === Protection.ON;
   const running = on || protection === Protection.STARTING;
@@ -127,6 +131,28 @@ export function HomeScreen({
                 <p className="mt-1.5 text-[14px]" style={{ color: 'var(--bm-error)' }}>
                   Turn off any other VPN and try again.
                 </p>
+              )}
+
+              {privateDnsActive && (
+                <div
+                  className="mt-3 w-full max-w-sm rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-snug text-left"
+                  style={{
+                    backgroundColor: 'var(--bm-error-container)',
+                    color: 'var(--bm-on-error-container)',
+                  }}
+                >
+                  <span className="font-semibold">Private DNS is ON.</span> Turn it Off in
+                  Android Settings so blocked websites don&apos;t bypass BlockMate.
+                  {onOpenPrivateDnsSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenPrivateDnsSettings}
+                      className="ml-1.5 font-semibold underline whitespace-nowrap"
+                    >
+                      Open settings
+                    </button>
+                  )}
+                </div>
               )}
 
               {on && settings.scheduleOn && (

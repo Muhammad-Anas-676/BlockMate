@@ -27,6 +27,16 @@ import {
   MotionTier,
   detectDevice,
 } from './core/deviceDetector';
+import {
+  clearNativeBlockLog,
+  getNativeProtectionStatus,
+  isNativeAndroid,
+  openNativeAccessibilitySettings,
+  openNativePrivateDnsSettings,
+  startNativeVpn,
+  stopNativeVpn,
+  syncNativeRules,
+} from './core/nativeBridge';
 import { Reason, formatClock, inWindow } from './core/rules';
 import { Settings, loadSettings, saveSettings } from './data/settings';
 import { LogEntry, Protection } from './state/vpnEngine';
@@ -74,8 +84,10 @@ export function App() {
   const [tab, setTab] = useState<Tab>(Tab.HOME);
   const [slideDir, setSlideDir] = useState<'none' | 'left' | 'right'>('none');
   const [protection, setProtection] = useState<Protection>(() =>
-    loadSettings().autoStart ? Protection.ON : Protection.OFF
+    !isNativeAndroid() && loadSettings().autoStart ? Protection.ON : Protection.OFF
   );
+  const [accessibilityEnabled, setAccessibilityEnabled] = useState<boolean | null>(null);
+  const [privateDnsMode, setPrivateDnsMode] = useState<string | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [guardRequest, setGuardRequest] = useState<GuardRequest | null>(null);
   const [disclosure, setDisclosure] = useState<{
@@ -90,7 +102,9 @@ export function App() {
   const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
   const nextLogId = useRef(0);
+  const seenNativeLogIds = useRef<Set<number>>(new Set());
   const snackTimer = useRef<number | null>(null);
+  const autoStartedRef = useRef(false);
   const mainRef = useRef<HTMLElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const tabHistoryRef = useRef<Tab[]>([]);
@@ -306,12 +320,119 @@ export function App() {
     applyRolesToDocument(theme.roles, theme.dark);
   }, [theme]);
 
-  const startProtection = useCallback(() => {
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  // Keep Android native VPN & Accessibility rule engine synced in real time.
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    void syncNativeRules(settings);
+  }, [settings]);
+
+  // Poll real Android VPN state, Accessibility state, Private DNS, and live blocked logs.
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let active = true;
+
+    const syncStatus = async () => {
+      const status = await getNativeProtectionStatus();
+      if (!active || !status) return;
+
+      setAccessibilityEnabled(status.accessibilityEnabled);
+      setPrivateDnsMode(status.privateDnsMode);
+      setProtection((prev) => {
+        if (prev === Protection.STARTING) return prev;
+        if (status.vpnRunning) return Protection.ON;
+        return prev === Protection.FAILED ? prev : Protection.OFF;
+      });
+
+      if (status.recentLogs.length > 0) {
+        const fresh: LogEntry[] = [];
+        for (const item of status.recentLogs) {
+          if (!seenNativeLogIds.current.has(item.id)) {
+            seenNativeLogIds.current.add(item.id);
+            fresh.push({
+              id: 1_000_000 + item.id,
+              time: item.time,
+              domain: item.domain,
+              reason: item.reason,
+            });
+          }
+        }
+        if (fresh.length > 0) {
+          setLog((prev) => [...fresh, ...prev].slice(0, 200));
+        }
+      }
+
+      if (status.totalBlocked > 0) {
+        setSettings((prev) => {
+          if (status.totalBlocked <= prev.totalBlocked) return prev;
+          const next: Settings = {
+            ...prev,
+            totalBlocked: status.totalBlocked,
+            statsByReason: { ...status.statsByReason },
+          };
+          saveSettings(next);
+          return next;
+        });
+      }
+
+      const cur = settingsRef.current;
+      if (
+        !autoStartedRef.current &&
+        cur.autoStart &&
+        cur.vpnConsentGiven &&
+        status.vpnPrepared &&
+        !status.vpnRunning
+      ) {
+        autoStartedRef.current = true;
+        await syncNativeRules(cur);
+        const res = await startNativeVpn();
+        if (active && res.vpnRunning) {
+          setProtection(Protection.ON);
+        }
+      }
+    };
+
+    void syncStatus();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncStatus();
+      }
+    }, 2000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void syncStatus();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  const startProtection = useCallback(async () => {
     setProtection(Protection.STARTING);
+    if (isNativeAndroid()) {
+      await syncNativeRules(settings);
+      const res = await startNativeVpn();
+      if (res.started && res.vpnRunning) {
+        setProtection(Protection.ON);
+        showMessage('Protection ON — local DNS VPN active');
+      } else if (res.reason === 'permission_denied') {
+        setProtection(Protection.OFF);
+        showMessage('Allow the Android VPN request to block websites');
+      } else {
+        setProtection(Protection.FAILED);
+        showMessage('Could not start VPN — disable any other VPN and retry');
+      }
+      return;
+    }
     window.setTimeout(() => {
       setProtection(Protection.ON);
     }, isLiteMotion ? 100 : 480);
-  }, [isLiteMotion]);
+  }, [isLiteMotion, settings, showMessage]);
 
   const handleTurnOn = () => {
     if (!settings.vpnConsentGiven) {
@@ -319,16 +440,25 @@ export function App() {
         kind: 'vpn',
         onAgreed: () => {
           updateSettings((prev) => ({ ...prev, vpnConsentGiven: true }));
-          startProtection();
+          void startProtection();
         },
       });
     } else {
-      startProtection();
+      void startProtection();
     }
   };
 
   const handleTurnOff = () => {
-    guardRun(() => setProtection(Protection.OFF));
+    guardRun(() => {
+      if (isNativeAndroid()) {
+        void stopNativeVpn().then(() => {
+          setProtection(Protection.OFF);
+          showMessage('Protection turned OFF');
+        });
+      } else {
+        setProtection(Protection.OFF);
+      }
+    });
   };
 
   const handleToggleRule = (
@@ -548,6 +678,12 @@ export function App() {
               onTurnOn={handleTurnOn}
               onTurnOff={handleTurnOff}
               onToggleRule={handleToggleRule}
+              privateDnsActive={
+                isNativeAndroid() &&
+                Boolean(privateDnsMode) &&
+                privateDnsMode!.toLowerCase() !== 'off'
+              }
+              onOpenPrivateDnsSettings={() => void openNativePrivateDnsSettings()}
               onOpenRecommendation={(rec) => {
                 setFocusedRec(rec);
                 setDiagnosticsOpen(true);
@@ -568,6 +704,8 @@ export function App() {
               amoled={theme.amoled}
               onUpdateSettings={updateSettings}
               onGuard={guardRun}
+              accessibilityEnabled={accessibilityEnabled}
+              onOpenAccessibilitySettings={() => void openNativeAccessibilitySettings()}
               onRequestConsent={(onAgreed) =>
                 setDisclosure({
                   kind: 'accessibility',
@@ -577,6 +715,10 @@ export function App() {
                       accessibilityConsentGiven: true,
                     }));
                     onAgreed();
+                    if (isNativeAndroid() && accessibilityEnabled === false) {
+                      showMessage('Enable BlockMate in Android Accessibility settings');
+                      void openNativeAccessibilitySettings();
+                    }
                   },
                 })
               }
@@ -599,7 +741,11 @@ export function App() {
               settings={settings}
               protection={protection}
               amoled={theme.amoled}
-              onClearLog={() => setLog([])}
+              onClearLog={() => {
+                seenNativeLogIds.current.clear();
+                setLog([]);
+                if (isNativeAndroid()) void clearNativeBlockLog();
+              }}
               onBlocked={handleBlocked}
               onMessage={showMessage}
             />

@@ -1,4 +1,7 @@
+import { ADS_DOMAINS, SOCIAL_DOMAINS } from './assets';
 import { AppEntry, isProtectedPackage } from './appCatalog';
+import { Reason } from './rules';
+import type { Settings } from '../data/settings';
 
 export interface RealtimeDeviceInfo {
   source: 'android-native' | 'web-browser';
@@ -31,6 +34,29 @@ export interface RealtimeDeviceInfo {
   timezone: string;
 }
 
+export interface NativeLogItem {
+  id: number;
+  time: number;
+  domain: string;
+  reason: Reason;
+}
+
+export interface NativeProtectionStatus {
+  vpnRunning: boolean;
+  vpnPrepared: boolean;
+  accessibilityEnabled: boolean;
+  privateDnsMode: string | null;
+  totalBlocked: number;
+  statsByReason: Record<Reason, number>;
+  recentLogs: NativeLogItem[];
+}
+
+export interface StartVpnResult {
+  started: boolean;
+  vpnRunning: boolean;
+  reason?: string;
+}
+
 interface NativeInstalledAppRaw {
   packageName: string;
   label: string;
@@ -40,9 +66,32 @@ interface NativeInstalledAppRaw {
   protected?: boolean;
 }
 
+interface NativeRulesPayload {
+  blockOwn: boolean;
+  blockAdult: boolean;
+  blockAds: boolean;
+  blockSocial: boolean;
+  appBlockerOn: boolean;
+  scheduleOn: boolean;
+  scheduleStart: number;
+  scheduleEnd: number;
+  blockList: string[];
+  allowList: string[];
+  socialList: string[];
+  adsList: string[];
+  blockedApps: string[];
+}
+
 interface BlockMateNativePlugin {
   getInstalledApps: () => Promise<{ apps: NativeInstalledAppRaw[] }>;
   getDeviceInfo: () => Promise<Partial<RealtimeDeviceInfo>>;
+  syncRules: (rules: NativeRulesPayload) => Promise<{ ok: boolean }>;
+  startVpn: () => Promise<StartVpnResult>;
+  stopVpn: () => Promise<{ vpnRunning: boolean }>;
+  getProtectionStatus: () => Promise<Partial<NativeProtectionStatus>>;
+  clearBlockLog: () => Promise<{ ok: boolean }>;
+  openAccessibilitySettings: () => Promise<{ ok: boolean }>;
+  openPrivateDnsSettings: () => Promise<{ ok: boolean }>;
 }
 
 interface CapacitorWindow extends Window {
@@ -65,6 +114,149 @@ export function isNativeAndroid(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as CapacitorWindow;
   return Boolean(w.Capacitor?.isNativePlatform?.() && getPlugin());
+}
+
+const VALID_REASONS = new Set<string>(Object.values(Reason));
+
+export async function syncNativeRules(settings: Settings): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.syncRules) return false;
+  try {
+    await plugin.syncRules({
+      blockOwn: settings.blockOwn,
+      blockAdult: settings.blockAdult,
+      blockAds: settings.blockAds,
+      blockSocial: settings.blockSocial,
+      appBlockerOn: settings.appBlockerOn,
+      scheduleOn: settings.scheduleOn,
+      scheduleStart: settings.scheduleStart,
+      scheduleEnd: settings.scheduleEnd,
+      blockList: settings.blockList,
+      allowList: settings.allowList,
+      socialList: SOCIAL_DOMAINS,
+      adsList: ADS_DOMAINS,
+      blockedApps: settings.blockedApps,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startNativeVpn(): Promise<StartVpnResult> {
+  const plugin = getPlugin();
+  if (!plugin?.startVpn) {
+    return { started: false, vpnRunning: false, reason: 'not_native' };
+  }
+  try {
+    const res = await plugin.startVpn();
+    return {
+      started: Boolean(res?.started),
+      vpnRunning: Boolean(res?.vpnRunning),
+      reason: typeof res?.reason === 'string' ? res.reason : undefined,
+    };
+  } catch {
+    return { started: false, vpnRunning: false, reason: 'error' };
+  }
+}
+
+export async function stopNativeVpn(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.stopVpn) return false;
+  try {
+    const res = await plugin.stopVpn();
+    return !res?.vpnRunning;
+  } catch {
+    return false;
+  }
+}
+
+export async function getNativeProtectionStatus(): Promise<NativeProtectionStatus | null> {
+  const plugin = getPlugin();
+  if (!plugin?.getProtectionStatus) return null;
+  try {
+    const res = await plugin.getProtectionStatus();
+    const stats: Record<Reason, number> = {
+      [Reason.OWN_LIST]: 0,
+      [Reason.SOCIAL]: 0,
+      [Reason.ADS]: 0,
+      [Reason.ADULT]: 0,
+      [Reason.BROWSER_DNS]: 0,
+      [Reason.APP]: 0,
+    };
+    if (res?.statsByReason && typeof res.statsByReason === 'object') {
+      for (const r of Object.values(Reason)) {
+        const val = res.statsByReason[r];
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+          stats[r] = val;
+        }
+      }
+    }
+    const recentLogs: NativeLogItem[] = [];
+    if (Array.isArray(res?.recentLogs)) {
+      for (const item of res.recentLogs) {
+        if (
+          item &&
+          typeof item.id === 'number' &&
+          typeof item.time === 'number' &&
+          typeof item.domain === 'string' &&
+          typeof item.reason === 'string' &&
+          VALID_REASONS.has(item.reason)
+        ) {
+          recentLogs.push({
+            id: item.id,
+            time: item.time,
+            domain: item.domain,
+            reason: item.reason as Reason,
+          });
+        }
+      }
+    }
+    return {
+      vpnRunning: Boolean(res?.vpnRunning),
+      vpnPrepared: Boolean(res?.vpnPrepared),
+      accessibilityEnabled: Boolean(res?.accessibilityEnabled),
+      privateDnsMode: typeof res?.privateDnsMode === 'string' ? res.privateDnsMode : null,
+      totalBlocked:
+        typeof res?.totalBlocked === 'number' && Number.isFinite(res.totalBlocked)
+          ? res.totalBlocked
+          : 0,
+      statsByReason: stats,
+      recentLogs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function clearNativeBlockLog(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin?.clearBlockLog) return;
+  try {
+    await plugin.clearBlockLog();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function openNativeAccessibilitySettings(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin?.openAccessibilitySettings) return;
+  try {
+    await plugin.openAccessibilitySettings();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function openNativePrivateDnsSettings(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin?.openPrivateDnsSettings) return;
+  try {
+    await plugin.openPrivateDnsSettings();
+  } catch {
+    // Ignore
+  }
 }
 
 const VALID_CATEGORIES = new Set<AppEntry['category']>([
